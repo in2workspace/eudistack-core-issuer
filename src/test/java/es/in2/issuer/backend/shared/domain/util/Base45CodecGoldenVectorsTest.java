@@ -1,5 +1,6 @@
 package es.in2.issuer.backend.shared.domain.util;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
@@ -29,13 +30,15 @@ class Base45CodecGoldenVectorsTest {
     private static final String DEFLATED_HELLO = "6BFKVPV0QSIP600GP5L0";
 
     @Test
-    void everyByteValue_inOrder() {
+    @DisplayName("Base45Codec.encode - every byte value in order - writes what the legacy library wrote and decodes back")
+    void Base45Codec_encode_matchesTheLegacyOutputForEveryByteValue() {
         assertThat(Base45Codec.encode(everyByteValue())).isEqualTo(EVERY_BYTE_VALUE);
         assertThat(Base45Codec.decode(EVERY_BYTE_VALUE)).isEqualTo(everyByteValue());
     }
 
     @Test
-    void anOddLength_endsWithTwoCharacters() {
+    @DisplayName("Base45Codec.encode - odd length - ends with two characters, as the legacy library wrote it")
+    void Base45Codec_encode_matchesTheLegacyOutputForAnOddLength() {
         byte[] butZero = Arrays.copyOfRange(everyByteValue(), 1, 256);
 
         assertThat(Base45Codec.encode(butZero)).isEqualTo(EVERY_BYTE_VALUE_BUT_ZERO);
@@ -43,7 +46,8 @@ class Base45CodecGoldenVectorsTest {
     }
 
     @Test
-    void aDeflatedStream() {
+    @DisplayName("Base45Codec.encode - zlib stream, as signed for cwt_vc - writes what the legacy library wrote")
+    void Base45Codec_encode_matchesTheLegacyOutputForADeflatedStream() {
         byte[] deflated = {(byte) 0x78, (byte) 0x9C, (byte) 0xCB, (byte) 0x48, (byte) 0xCD, (byte) 0xC9, (byte) 0xC9,
                 (byte) 0x07, (byte) 0x00, (byte) 0x06, (byte) 0x2C, (byte) 0x02, (byte) 0x15};
 

@@ -16,6 +16,7 @@ import es.in2.issuer.backend.signing.domain.model.dto.SigningResult;
 import es.in2.issuer.backend.signing.domain.spi.SigningProvider;
 import es.in2.issuer.backend.signing.infrastructure.adapter.DelegatingSigningProvider;
 import es.in2.issuer.backend.signing.infrastructure.audit.SignatureAttemptRecorder;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -167,7 +168,8 @@ class CredentialSignerWorkflowImplTest {
      * (RFC 9285), the text a QR carries.
      */
     @Test
-    void signCredential_cwtVc_signsTheCborAsCose_andAnswersTheDeflatedCoseInBase45() throws Exception {
+    @DisplayName("CredentialSignerWorkflowImpl.signCredential - cwt_vc - signs the CBOR as COSE and answers the deflated COSE in Base45")
+    void CredentialSignerWorkflowImpl_signCredential_signsTheCborAsCoseAndAnswersTheDeflatedCoseInBase45() throws Exception {
         String unsignedPayload = "{\"credentialSubject\":{\"name\":\"Test\"},\"issuer\":\"did:key:issuer1\"}";
         byte[] signedCose = "signed-cose-bytes".repeat(20).getBytes(StandardCharsets.UTF_8);
         CredentialProfile profile = buildProfile("learcredential.employee.w3c.4");
@@ -184,7 +186,7 @@ class CredentialSignerWorkflowImplTest {
         assertThat(inflate(Base45Codec.decode(signed))).isEqualTo(signedCose);
         ArgumentCaptor<SigningRequest> request = ArgumentCaptor.forClass(SigningRequest.class);
         verify(delegatingSigningProvider).sign(request.capture());
-        assertEquals(SigningType.COSE, request.getValue().type());
+        assertThat(request.getValue().type()).isEqualTo(SigningType.COSE);
         assertThat(Base64.getDecoder().decode(request.getValue().data()))
                 .isEqualTo(CBORObject.FromJSONString(unsignedPayload).EncodeToBytes());
     }
