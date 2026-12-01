@@ -5,18 +5,24 @@
 # --- Stage 1: build --------------------------------------------------------
 FROM docker.io/gradle:9.7.0-jdk25 AS build
 ARG SKIP_TESTS=false
-# Credentials to download the audit starter from GitHub Packages (read by build.gradle). Build stage only.
-ARG GITHUB_ACTOR
-ARG GITHUB_TOKEN
+# Audit starter (DT-002 AD-12), build stage only, never in the final image. ENABLE_AUDIT empty: build.gradle
+# decides (full mode with credentials, public without). ENABLE_AUDIT=true requires GITHUB_ACTOR and GITHUB_TOKEN
+# (read:packages) and fails without them; false forces the public mode, with the no-op audit trail.
+ARG ENABLE_AUDIT=
+ARG GITHUB_ACTOR=
+ARG GITHUB_TOKEN=
 WORKDIR /workspace
 COPY build.gradle settings.gradle ./
 COPY gradle ./gradle
 COPY config ./config
 COPY src ./src
-RUN if [ "$SKIP_TESTS" = "true" ]; then \
-      gradle build --no-daemon -x test -x checkstyleMain -x checkstyleTest; \
+RUN AUDIT_MODE=""; \
+    if [ -n "$ENABLE_AUDIT" ]; then AUDIT_MODE="-PenableAudit=$ENABLE_AUDIT"; fi; \
+    if [ "$SKIP_TESTS" = "true" ]; then \
+      gradle build --no-daemon $AUDIT_MODE -x test -x auditTest \
+        -x checkstyleMain -x checkstyleTest -x checkstyleAudit -x checkstyleAuditTest; \
     else \
-      gradle build --no-daemon; \
+      gradle build --no-daemon $AUDIT_MODE; \
     fi
 
 # --- Stage 2: runtime ------------------------------------------------------
