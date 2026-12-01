@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.16.3] - 2026-12-01
+
 ### Changed (EUD-270, breaking, version 3.16.3)
 
 - **EUD-270 — The issuance listing is paginated, with the query contract** (EUD-255 design 1.1, AD-1, AD-3). `GET /api/v1/issuances` answers `issuances` and `next_cursor` (`null` on the last page) instead of every process at once in `credential_procedures`. Each summary is flat, with the contract names: `id`, `life_cycle_status`, `credential_configuration_id`, `credential_format`, `email`, `delivery`, `valid_from`, `valid_until`, `created`, `created_by` and `updated`. Pages by key on (`last_changed_at`, `issuance_id`), newest change first: `limit` 1–200 (50 by default) and an opaque `cursor` (base64url with the position and a digest of the filters). Filters `life_cycle_status` (one or more) and `credential_configuration_id`, combinable; `tenant` only from the platform tenant, which otherwise gets the same page from every active tenant, merged by position. A shape error (`limit`, a filter, an unreadable cursor or one asked with other filters) is `400 invalid_request` with one violation per field, checked before the permission and never repeating the value.
@@ -47,6 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **EUD-267 — `IssuanceService.saveIssuance` is removed**: every process is created through `SearchIdentifierIndexer.saveWithFingerprints`, so none can be stored without its fingerprints. A failed insert is still logged.
 - **EUD-267 — Several instances recomputing the same process at once** (the background calculation runs on the same cron in each) overwrite each other's fingerprints (`ON CONFLICT ... DO UPDATE`) instead of failing on the primary key and stopping the tenant's calculation until the next run.
 - **EUD-267 — Build: the test JVM gets 1 GB**, and the ArchUnit rule of the `shared` classes reuses the classes ArchUnit already imported: the cached Spring contexts of the integration tests no longer fitted in Gradle's default 512 MB.
+
+## [Unreleased]
 
 ### Changed (EUD-268, breaking, version 3.15.0)
 
