@@ -38,6 +38,9 @@ class ArchUnitTest {
                     BASE_PACKAGE + ".shared.infrastructure.service.AuditServiceImpl",
                     BASE_PACKAGE + ".shared.infrastructure.service.NoOpAuditTrailAdapter",
                     BASE_PACKAGE + ".shared.infrastructure.service.AuditAdapterGuard",
+                    // DT-002 AD-12: its only user, IssuerAuditContextResolver, lives in src/audit, which this test
+                    // does not see
+                    BASE_PACKAGE + ".shared.infrastructure.audit.AccessTokenActor",
                     BASE_PACKAGE + ".shared.infrastructure.config.health.SigningServiceHealthIndicator",
                     BASE_PACKAGE + ".shared.infrastructure.config.health.SmtpHealthIndicator",
                     BASE_PACKAGE + ".shared.infrastructure.config.health.VerifierHealthIndicator",
