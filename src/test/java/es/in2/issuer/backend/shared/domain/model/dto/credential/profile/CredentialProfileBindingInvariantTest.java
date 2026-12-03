@@ -159,7 +159,9 @@ class CredentialProfileBindingInvariantTest {
 
         @Test
         void validate_exemptTypesKeepCnfRequiredWithoutProofTypes_passes() {
-            for (String configId : new String[]{"learcredential.machine.sd.1", "learcredential.machine.w3c.3"}) {
+            for (String configId : new String[]{
+                    "learcredential.machine.sd.1", "learcredential.machine.w3c.3",
+                    "learcredential.employee.sd.1"}) {
                 assertThatCode(() -> CredentialProfileBindingInvariant.validate(
                         profile(configId).cnfRequired(true).build()))
                         .as("exempt type %s must load", configId)
