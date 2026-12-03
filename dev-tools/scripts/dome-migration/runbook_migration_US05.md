@@ -50,6 +50,8 @@ issuer.credential_procedure  ──────►  [01] staging
 | `.env` | Credenciales y rutas (no commitear) |
 | `.env.example` | Plantilla de `.env` |
 
+Las listas de estado (`issuer.status_list` y `issuer.status_list_index`) se migran aparte, con los scripts SQL de [`status-list/`](status-list/): ver [`runbook_migration_status_list.md`](runbook_migration_status_list.md).
+
 ---
 
 ## 3. Prerrequisitos
