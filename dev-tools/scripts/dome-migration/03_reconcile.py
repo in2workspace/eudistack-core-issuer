@@ -35,16 +35,14 @@ SCRIPT_VERSION = "1.0.0"
 
 
 def verify_schema(conn: "psycopg2.connection") -> None:
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT 1 FROM information_schema.schemata WHERE schema_name = 'dome_issuer'"
+    """Abort with a clear message if the target tenant schema is missing."""
+    if not config.verify_schema(conn):
+        log.error(
+            "Schema %r does not exist in the target database. "
+            "Create the tenant (Flyway applied) before executing this script.",
+            config.TARGET_SCHEMA,
         )
-        if cur.fetchone() is None:
-            log.error(
-                "Schema 'dome_issuer' does not exist.\n"
-                "Run the Flyway migration before executing this script."
-            )
-            sys.exit(2)
+        sys.exit(2)
 
 
 def sha256_file(path: str) -> str:

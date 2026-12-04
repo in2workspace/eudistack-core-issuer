@@ -44,7 +44,7 @@ and is never written to the log or the report.
 Usage:
     python 05_backfill_created_at.py --dry-run
     python 05_backfill_created_at.py
-    python 05_backfill_created_at.py --schema other_tenant_schema --dry-run
+    python 05_backfill_created_at.py --schema dome-dev2_issuer --dry-run
 """
 
 import argparse
@@ -86,7 +86,7 @@ WARN_SHARED        = "SHARED_TIMESTAMP"
 # date copied from the request rather than the moment of issuance.
 SHARED_TIMESTAMP_MIN = 3
 
-_SCHEMA_RE   = re.compile(r"^[a-z_][a-z0-9_]*$")
+_SCHEMA_RE   = re.compile(r"^[a-z][a-z0-9_-]{0,62}$")  # tenant slugs may carry hyphens
 # Java Instant can emit up to 9 fractional digits; Python accepts at most 6.
 _FRACTION_RE = re.compile(r"(\.\d{6})\d+")
 
@@ -337,6 +337,9 @@ def main() -> None:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
 
+    from dotenv import load_dotenv
+
+    load_dotenv()
     parser = argparse.ArgumentParser(
         description="Backfill issuance.created_at from the credential JSON (post-migration step)."
     )
@@ -347,8 +350,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--schema",
-        default=DEFAULT_SCHEMA,
-        help=f"Tenant schema that holds the issuance table (default: {DEFAULT_SCHEMA}).",
+        default=os.environ.get("TARGET_SCHEMA", DEFAULT_SCHEMA),
+        help=f"Tenant schema that holds the issuance table (default: TARGET_SCHEMA, else {DEFAULT_SCHEMA}).",
     )
     args = parser.parse_args()
 

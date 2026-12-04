@@ -12,7 +12,7 @@ All mappings confirmed with PO. Rationale per status:
 """
 
 # Keys: exact values found in issuer.credential_procedure.credential_status
-# Values: target values for dome_issuer.issuance.credential_status
+# Values: target values for <TARGET_SCHEMA>.issuance.credential_status
 STATUS_MAP: dict[str, str] = {
     "EXPIRED":        "EXPIRED",    # direct copy
     "DRAFT":          "WITHDRAWN",  # offer never redeemed; v3 auto-converts DRAFTs >1 month to WITHDRAWN
