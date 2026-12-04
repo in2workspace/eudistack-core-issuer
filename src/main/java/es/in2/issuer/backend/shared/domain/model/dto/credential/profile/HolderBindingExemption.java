@@ -11,9 +11,7 @@ import java.util.List;
  * unbound type has no channel through which a holder key could ever arrive, so it can carry no
  * {@code cnf}. For the machine LEARCredential that conclusion is premature: the machine does own a
  * key pair, it simply has no wallet with which to prove possession at the credential endpoint. The
- * business needs those types delivered directly <em>and</em> bound. The employee SD-JWT family is
- * included so a load test can use {@code delivery=direct}. The prefix does nothing while that
- * profile still declares {@code proof_types_supported}.
+ * business needs those types delivered directly <em>and</em> bound.
  *
  * <p>The types listed here therefore drop both OID4VCI binding fields -- so they stay eligible for
  * direct delivery, per ADR-110 -- while keeping {@code cnf_required: true}, and source their
@@ -49,8 +47,7 @@ public final class HolderBindingExemption {
 
     private static final List<String> EXEMPT_CONFIGURATION_ID_PREFIXES = List.of(
             "learcredential.machine.sd.",
-            "learcredential.machine.w3c.",
-            "learcredential.employee.sd."
+            "learcredential.machine.w3c."
     );
 
     private HolderBindingExemption() {
