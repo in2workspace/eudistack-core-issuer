@@ -44,6 +44,7 @@ import static es.in2.issuer.backend.shared.domain.policy.service.PowerAuthorizat
 import static es.in2.issuer.backend.shared.domain.policy.service.PowerAuthorizationService.QUERY_FROM_SYSTEM;
 import static es.in2.issuer.backend.shared.domain.policy.service.PowerAuthorizationService.REVOKE;
 import static es.in2.issuer.backend.shared.domain.policy.service.PowerAuthorizationService.WITHDRAW;
+import static es.in2.issuer.backend.shared.domain.util.Constants.POWER_DOMAIN_CONTEXT_KEY;
 import static es.in2.issuer.backend.shared.domain.util.Constants.TENANT_DOMAIN_CONTEXT_KEY;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -857,6 +858,156 @@ class PowerAuthorizationServiceImplTest {
 
             // Then
             verify(auditService).auditSuccess(eq("authorization.permit"), eq("jti-only"), eq("action"), eq(REVOKE), any());
+        }
+    }
+
+    // --- Power domain of the tenant (tenant_registry.power_domain) ---
+
+    /**
+     * Tenant {@code dome-dev2} recognizes the powers of client DOME ({@code domain: "DOME"}): every power
+     * decision compares with the power domain, while the data tenant, the token's tenant and the trace stay
+     * {@code dome-dev2}.
+     */
+    @Nested
+    class PowerDomain {
+
+        private static final String DOME_TENANT = "dome-dev2";
+        private static final String DOME = "DOME";
+        private static final Power DOME_TENANT_ADMIN = power("organization", DOME, "Onboarding", "Execute");
+        private static final Power DOME_ORG_ADMIN = power("domain", DOME, "Onboarding", "Execute");
+        private static final Power DOME_CERTIFY = power("domain", DOME, "Certification", "Attest");
+
+        private <T> Mono<T> inDomeTenant(Mono<T> mono) {
+            return inTenantWithPowerDomain(mono, DOME_TENANT, DOME);
+        }
+
+        private <T> Mono<T> inTenantWithPowerDomain(Mono<T> mono, String tenant, String powerDomain) {
+            return mono.contextWrite(ctx -> ctx.put(TENANT_DOMAIN_CONTEXT_KEY, tenant).put(POWER_DOMAIN_CONTEXT_KEY, powerDomain));
+        }
+
+        private Mono<IssuanceAuthorization> issueInDome(Caller caller, String credentialType, JsonNode payload) {
+            when(callerProvider.current()).thenReturn(Mono.just(caller));
+            return inDomeTenant(service.authorizeIssuance("process-1", "config-id", credentialType, null, payload));
+        }
+
+        @Test
+        void PowerAuthorizationService_recognize_powersOfThePowerDomainRecognizeTenantAndOrganizationAdmins() {
+            // When / Then: organization · DOME is the tenant administrator of dome-dev2
+            StepVerifier.create(inDomeTenant(service.recognize(caller(ORG, DOME_TENANT, DOME_TENANT_ADMIN))))
+                    .assertNext(r -> {
+                        assertThat(r.userType()).isEqualTo(RecognizedCaller.TENANT_ADMIN);
+                        assertThat(r.tenant()).isEqualTo(DOME_TENANT);
+                        assertThat(r.powerDomain()).isEqualTo(DOME);
+                    })
+                    .verifyComplete();
+            // ...and domain · DOME its organization administrator
+            StepVerifier.create(inDomeTenant(service.recognize(caller(ORG, DOME_TENANT, DOME_ORG_ADMIN))))
+                    .assertNext(r -> assertThat(r.userType()).isEqualTo(RecognizedCaller.ORGANIZATION_ADMIN))
+                    .verifyComplete();
+        }
+
+        @Test
+        void PowerAuthorizationService_recognize_aPowerOfTheTenantNameIsRefusedWhenThePowerDomainIsAnother() {
+            // Given: a power whose domain is the tenant name, in a tenant whose power domain is DOME
+            Caller tenantNamed = caller(ORG, DOME_TENANT, power("organization", "DOME-DEV2", "Onboarding", "Execute"));
+
+            // When / Then: it recognizes no administrator
+            StepVerifier.create(inDomeTenant(service.recognize(tenantNamed)))
+                    .assertNext(r -> assertThat(r.userType()).isEqualTo(RecognizedCaller.USER))
+                    .verifyComplete();
+            expectReason(issueInDome(tenantNamed, EMPLOYEE_TYPE, payloadGranting()), Reason.OPERATOR_LACKS_ONBOARDING);
+        }
+
+        @Test
+        void PowerAuthorizationService_recognize_withoutPowerDomainInContextKeepsTheTenantName() {
+            // Given: no power domain in the context (null power_domain): the tenant name, as before
+            Caller dome = caller(ORG, DOME_TENANT, DOME_TENANT_ADMIN);
+
+            // When / Then
+            StepVerifier.create(inTenant(service.recognize(dome), DOME_TENANT))
+                    .assertNext(r -> {
+                        assertThat(r.userType()).isEqualTo(RecognizedCaller.USER);
+                        assertThat(r.powerDomain()).isEqualTo(DOME_TENANT);
+                    })
+                    .verifyComplete();
+            StepVerifier.create(inTenant(service.recognize(caller(ORG, DOME_TENANT,
+                            power("organization", DOME_TENANT, "Onboarding", "Execute"))), DOME_TENANT))
+                    .assertNext(r -> assertThat(r.userType()).isEqualTo(RecognizedCaller.TENANT_ADMIN))
+                    .verifyComplete();
+        }
+
+        @Test
+        void PowerAuthorizationService_recognize_theTokenMustStillBeForTheTenantNotThePowerDomain() {
+            StepVerifier.create(inDomeTenant(service.recognize(caller(ORG, DOME, DOME_TENANT_ADMIN))))
+                    .expectError(TenantMismatchException.class)
+                    .verify();
+        }
+
+        @Test
+        void PowerAuthorizationService_authorize_organizationAdminOfThePowerDomainActsOnItsOrganization() {
+            StepVerifier.create(inDomeTenant(service.authorize(REVOKE, caller(ORG, DOME_TENANT, DOME_ORG_ADMIN), ORG, "issuance-1")))
+                    .assertNext(d -> assertThat(d.scope()).isEqualTo(Scope.OWN_ORGANIZATION))
+                    .verifyComplete();
+            assertThat(lastPermitDetails()).containsEntry("tenant", DOME_TENANT).containsEntry("powerDomain", DOME);
+        }
+
+        @Test
+        void PowerAuthorizationService_authorizeIssuance_tenantAdminGrantsPowersOfThePowerDomainWithE3AndE5NotE9() {
+            StepVerifier.create(issueInDome(caller(ORG, DOME_TENANT, DOME_TENANT_ADMIN), EMPLOYEE_TYPE,
+                            payloadGranting(DOME_ORG_ADMIN, DOME_CERTIFY)))
+                    .assertNext(a -> assertThat(a.actionIds()).contains("E3", "E5").doesNotContain("E9"))
+                    .verifyComplete();
+        }
+
+        @Test
+        void PowerAuthorizationService_authorizeIssuance_platformAdminGrantsTheTenantAdminPowerOfThePowerDomainWithE4() {
+            StepVerifier.create(issueInDome(caller(ORG, DOME_TENANT, PLATFORM_ADMIN), EMPLOYEE_TYPE,
+                            payloadGranting(DOME_TENANT_ADMIN)))
+                    .assertNext(a -> assertThat(a.actionIds()).contains("E4").doesNotContain("E9"))
+                    .verifyComplete();
+            expectReason(issueInDome(caller(ORG, DOME_TENANT, DOME_TENANT_ADMIN), EMPLOYEE_TYPE,
+                    payloadGranting(DOME_TENANT_ADMIN)), Reason.TENANT_ADMIN_DELEGATION_REQUIRES_PLATFORM_ADMIN);
+        }
+
+        @Test
+        void PowerAuthorizationService_authorizeIssuance_grantingAPowerOfTheTenantNameIsForeignWhenThePowerDomainIsAnother() {
+            expectReason(issueInDome(caller(ORG, DOME_TENANT, DOME_TENANT_ADMIN), EMPLOYEE_TYPE,
+                            payloadGranting(power("domain", DOME_TENANT, "Onboarding", "Execute"))),
+                    Reason.FOREIGN_DOMAIN_DELEGATION_REQUIRES_PLATFORM_ADMIN);
+        }
+
+        @Test
+        void PowerAuthorizationService_authorizeIssuance_productCertificationNeedsTheCertificationPowerOfThePowerDomain() {
+            StepVerifier.create(issueInDome(caller(ORG, DOME_TENANT, DOME_CERTIFY), LABEL_TYPE, objectMapper.createObjectNode()))
+                    .assertNext(a -> assertThat(a.actionIds()).contains("E6"))
+                    .verifyComplete();
+            expectReason(issueInDome(caller(ORG, DOME_TENANT, power("domain", DOME_TENANT, "Certification", "Attest")),
+                    LABEL_TYPE, objectMapper.createObjectNode()), Reason.CERTIFICATION_POWER_REQUIRED);
+        }
+
+        @Test
+        void PowerAuthorizationService_recognize_aPlatformDomainAsPowerDomainIsIgnoredForTheTenantName() {
+            // Given: a registry that sets EUDISTACK as the power domain of sandbox (misconfiguration)
+            Caller platformHolder = caller(ORG, TENANT, power("organization", "EUDISTACK", "Onboarding", "Execute"));
+
+            // When / Then: the platform's domain does not make anyone sandbox's administrator...
+            StepVerifier.create(inTenantWithPowerDomain(service.recognize(platformHolder), TENANT, "EUDISTACK"))
+                    .assertNext(r -> {
+                        assertThat(r.userType()).isEqualTo(RecognizedCaller.USER);
+                        assertThat(r.powerDomain()).isEqualTo(TENANT);
+                    })
+                    .verifyComplete();
+            // ...and the tenant name keeps working
+            StepVerifier.create(inTenantWithPowerDomain(service.recognize(caller(ORG, TENANT, TENANT_ADMIN)), TENANT, "eudistack"))
+                    .assertNext(r -> assertThat(r.userType()).isEqualTo(RecognizedCaller.TENANT_ADMIN))
+                    .verifyComplete();
+        }
+
+        @Test
+        void PowerAuthorizationService_recognize_aBlankPowerDomainIsTheTenantName() {
+            StepVerifier.create(inTenantWithPowerDomain(service.recognize(caller(ORG, TENANT, TENANT_ADMIN)), TENANT, " "))
+                    .assertNext(r -> assertThat(r.powerDomain()).isEqualTo(TENANT))
+                    .verifyComplete();
         }
     }
 

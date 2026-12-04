@@ -12,7 +12,8 @@
 #   deny              not allowed
 #   allow             allowed on a tenant resource that belongs to no organization
 #
-# {tenant} is the request's tenant, taken from the X-Tenant header.
+# {tenant} is the power domain of the request's tenant (X-Tenant header): its tenant_registry.power_domain,
+# or the tenant name when the registry sets none.
 #
 # The organization of an issued attestation is set at issuance and stored with it: the caller's
 # organization or, when a tenant administrator indicates another organization of the tenant in the

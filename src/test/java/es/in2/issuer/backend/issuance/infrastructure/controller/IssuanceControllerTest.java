@@ -142,7 +142,8 @@ class IssuanceControllerTest {
     @BeforeEach
     void inATenant() {
         when(tenantRegistryService.getActiveTenantSchemas()).thenReturn(Mono.just(List.of(TENANT)));
-        webTestClient = webTestClient.mutate().defaultHeader(X_TENANT_HEADER, TENANT).build();
+        when(tenantRegistryService.getPowerDomain(TENANT)).thenReturn(Mono.just(TENANT));
+        webTestClient =webTestClient.mutate().defaultHeader(X_TENANT_HEADER, TENANT).build();
     }
 
     /** EUD-255 ES-07: without a tenant, the three queries are tenant_not_resolved before anything is decided. */
@@ -999,7 +1000,7 @@ class IssuanceControllerTest {
 
     private static AuthorizationDecision organizationAdminDecision(String orgId) {
         Caller caller = new Caller(orgId, List.of(), "sandbox", "learcredential.machine.w3c.3", "jti");
-        RecognizedCaller recognized = new RecognizedCaller(caller, "sandbox", RecognizedCaller.ORGANIZATION_ADMIN,
+        RecognizedCaller recognized = new RecognizedCaller(caller, "sandbox", "sandbox", RecognizedCaller.ORGANIZATION_ADMIN,
                 RecognizedCaller.ORGANIZATION_ADMIN, false, false);
         return new AuthorizationDecision(PowerAuthorizationService.QUERY, recognized, AuthorizationMatrix.Scope.OWN_ORGANIZATION);
     }

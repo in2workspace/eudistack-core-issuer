@@ -21,4 +21,11 @@ public interface TenantRegistryService {
      */
     Mono<String> getDisplayName(String schemaName);
 
+    /**
+     * Returns the domain of the powers the tenant recognizes: its {@code power_domain} when set and not
+     * blank, the schema name itself otherwise (also for a tenant that is not active). Read from the same
+     * cache as {@link #getActiveTenantSchemas()}, so a change in the registry is picked up within its TTL.
+     */
+    Mono<String> getPowerDomain(String schemaName);
+
 }

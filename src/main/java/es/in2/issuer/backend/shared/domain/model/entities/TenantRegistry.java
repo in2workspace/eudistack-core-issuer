@@ -25,6 +25,14 @@ public record TenantRegistry(
         Instant createdAt,
 
         @Column("updated_at")
-        Instant updatedAt
+        Instant updatedAt,
+
+        /*
+         * Domain of the powers this tenant recognizes (Power.domain). Null or blank: the tenant name.
+         * Lets a tenant accept the credentials of a client whose powers carry another domain
+         * (tenant dome-dev2, powers of domain DOME). Data isolation stays keyed by schema_name.
+         */
+        @Column("power_domain")
+        String powerDomain
 ) {
 }
