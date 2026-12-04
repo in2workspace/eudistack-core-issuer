@@ -4,8 +4,11 @@ import es.in2.issuer.backend.shared.domain.model.entities.TenantRegistry;
 import es.in2.issuer.backend.shared.infrastructure.repository.TenantRegistryRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
+
+import java.util.List;
 
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -24,7 +27,54 @@ class TenantRegistryServiceImplTest {
     }
 
     private static TenantRegistry tenant(String schema, String displayName) {
-        return new TenantRegistry(schema, displayName, "simple", "active", null, null);
+        return new TenantRegistry(schema, displayName, "simple", "active", null, null, null);
+    }
+
+    private static TenantRegistry tenantWithPowerDomain(String schema, String powerDomain) {
+        return new TenantRegistry(schema, schema, "simple", "active", null, null, powerDomain);
+    }
+
+    @Test
+    void getPowerDomain_tenantWithPowerDomain_returnsIt() {
+        // Given
+        when(repository.findAllByStatus("active")).thenReturn(Flux.just(tenantWithPowerDomain("dome-dev2", "DOME")));
+
+        // When / Then
+        StepVerifier.create(service.getPowerDomain("dome-dev2")).expectNext("DOME").verifyComplete();
+    }
+
+    @Test
+    void getPowerDomain_nullOrBlankPowerDomain_fallsBackToSchemaName() {
+        // Given
+        when(repository.findAllByStatus("active")).thenReturn(Flux.just(
+                tenantWithPowerDomain("sandbox", null), tenantWithPowerDomain("kpmg", "  ")));
+
+        // When / Then
+        StepVerifier.create(service.getPowerDomain("sandbox")).expectNext("sandbox").verifyComplete();
+        StepVerifier.create(service.getPowerDomain("kpmg")).expectNext("kpmg").verifyComplete();
+    }
+
+    @Test
+    void getPowerDomain_unknownTenant_fallsBackToSchemaName() {
+        // Given
+        when(repository.findAllByStatus("active")).thenReturn(Flux.just(tenantWithPowerDomain("dome-dev2", "DOME")));
+
+        // When / Then
+        StepVerifier.create(service.getPowerDomain("ghost")).expectNext("ghost").verifyComplete();
+    }
+
+    @Test
+    void getPowerDomain_andActiveSchemas_areServedFromTheSameCache() {
+        // Given
+        when(repository.findAllByStatus("active")).thenReturn(Flux.just(
+                tenantWithPowerDomain("dome-dev2", "DOME"), tenantWithPowerDomain("sandbox", null)));
+
+        // When
+        StepVerifier.create(service.getActiveTenantSchemas()).expectNext(List.of("dome-dev2", "sandbox")).verifyComplete();
+        StepVerifier.create(service.getPowerDomain("dome-dev2")).expectNext("DOME").verifyComplete();
+
+        // Then
+        verify(repository, times(1)).findAllByStatus("active");
     }
 
     @Test

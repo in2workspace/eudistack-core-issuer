@@ -19,11 +19,12 @@ import java.util.concurrent.ConcurrentMap;
 @Service
 public class TenantRegistryServiceImpl implements TenantRegistryService {
 
-    private static final String CACHE_KEY = "active_schemas";
+    private static final String CACHE_KEY = "active_tenants";
     private static final Duration CACHE_TTL = Duration.ofMinutes(5);
 
     private final TenantRegistryRepository tenantRegistryRepository;
-    private final AsyncCache<String, List<String>> cache;
+    // The active registry rows, from which both the active schemas and their power domains are read.
+    private final AsyncCache<String, List<TenantRegistry>> cache;
     private final ConcurrentMap<String, String> tenantTypeCache = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, String> displayNameCache = new ConcurrentHashMap<>();
 
@@ -36,16 +37,32 @@ public class TenantRegistryServiceImpl implements TenantRegistryService {
 
     @Override
     public Mono<List<String>> getActiveTenantSchemas() {
-        CompletableFuture<List<String>> cached = cache.getIfPresent(CACHE_KEY);
+        return activeTenants()
+                .map(tenants -> tenants.stream().map(TenantRegistry::schemaName).toList());
+    }
+
+    @Override
+    public Mono<String> getPowerDomain(String schemaName) {
+        return activeTenants()
+                .map(tenants -> tenants.stream()
+                        .filter(tenant -> tenant.schemaName().equals(schemaName))
+                        .map(TenantRegistry::powerDomain)
+                        .filter(domain -> domain != null && !domain.isBlank())
+                        .map(String::trim)
+                        .findFirst()
+                        .orElse(schemaName));
+    }
+
+    private Mono<List<TenantRegistry>> activeTenants() {
+        CompletableFuture<List<TenantRegistry>> cached = cache.getIfPresent(CACHE_KEY);
         if (cached != null) {
             return Mono.fromFuture(cached);
         }
         return tenantRegistryRepository.findAllByStatus("active")
-                .map(TenantRegistry::schemaName)
                 .collectList()
-                .doOnNext(schemas -> {
-                    log.debug("Loaded {} active tenant schemas from registry", schemas.size());
-                    cache.put(CACHE_KEY, CompletableFuture.completedFuture(schemas));
+                .doOnNext(tenants -> {
+                    log.debug("Loaded {} active tenants from registry", tenants.size());
+                    cache.put(CACHE_KEY, CompletableFuture.completedFuture(List.copyOf(tenants)));
                 });
     }
 

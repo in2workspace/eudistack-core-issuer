@@ -3,6 +3,9 @@ package es.in2.issuer.backend.shared.domain.policy;
 /**
  * A {@link Caller} with its user type resolved in the request's tenant, from its powers alone (FR-03).
  *
+ * @param tenant         the request's tenant: the data it acts on and the tenant its token must be for
+ * @param powerDomain    the domain of the powers the tenant recognizes ({@code tenant_registry.power_domain}),
+ *                       the tenant itself when the registry sets none; every power decision compares against it
  * @param userType       id of the matrix user type ({@code platform_admin}, {@code tenant_admin},
  *                       {@code organization_admin}, {@code user})
  * @param actsAs         user type it acts as inside the tenant (the platform administrator acts as
@@ -14,6 +17,7 @@ package es.in2.issuer.backend.shared.domain.policy;
 public record RecognizedCaller(
         Caller caller,
         String tenant,
+        String powerDomain,
         String userType,
         String actsAs,
         boolean readOnly,

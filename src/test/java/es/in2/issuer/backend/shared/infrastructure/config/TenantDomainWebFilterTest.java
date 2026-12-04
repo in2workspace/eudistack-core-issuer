@@ -13,11 +13,13 @@ import reactor.test.StepVerifier;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static es.in2.issuer.backend.shared.domain.util.Constants.POWER_DOMAIN_CONTEXT_KEY;
 import static es.in2.issuer.backend.shared.domain.util.Constants.TENANT_DOMAIN_CONTEXT_KEY;
 import static es.in2.issuer.backend.shared.domain.util.Constants.X_TENANT_HEADER;
 import static es.in2.issuer.backend.shared.domain.util.EndpointsConstants.ISSUANCES_PATH;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -29,7 +31,69 @@ class TenantDomainWebFilterTest {
     @BeforeEach
     void setUp() {
         tenantRegistryService = mock(TenantRegistryService.class);
+        // Default: no power_domain in the registry, the power domain is the tenant itself.
+        when(tenantRegistryService.getPowerDomain(anyString()))
+                .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
         filter = new TenantDomainWebFilter(tenantRegistryService);
+    }
+
+    @Test
+    void filter_tenantWithPowerDomain_writesTenantAndPowerDomainToContext() {
+        // Given: tenant dome-dev2 whose registry entry sets power_domain DOME
+        when(tenantRegistryService.getActiveTenantSchemas()).thenReturn(Mono.just(List.of("dome-dev2")));
+        when(tenantRegistryService.getPowerDomain("dome-dev2")).thenReturn(Mono.just("DOME"));
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.post(ISSUANCES_PATH).header(X_TENANT_HEADER, "dome-dev2").build());
+        AtomicReference<String> tenant = new AtomicReference<>();
+        AtomicReference<String> powerDomain = new AtomicReference<>();
+        WebFilterChain chain = ex -> Mono.deferContextual(ctx -> {
+            tenant.set(ctx.getOrDefault(TENANT_DOMAIN_CONTEXT_KEY, null));
+            powerDomain.set(ctx.getOrDefault(POWER_DOMAIN_CONTEXT_KEY, null));
+            return Mono.empty();
+        });
+
+        // When
+        StepVerifier.create(filter.filter(exchange, chain)).verifyComplete();
+
+        // Then: the data tenant stays the tenant name, the power domain is the configured one
+        assertEquals("dome-dev2", tenant.get());
+        assertEquals("DOME", powerDomain.get());
+    }
+
+    @Test
+    void filter_tenantWithoutPowerDomain_writesTheTenantNameAsPowerDomain() {
+        // Given
+        when(tenantRegistryService.getActiveTenantSchemas()).thenReturn(Mono.just(List.of("kpmg")));
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.post(ISSUANCES_PATH).header(X_TENANT_HEADER, "kpmg").build());
+        AtomicReference<String> powerDomain = new AtomicReference<>();
+        WebFilterChain chain = ex -> Mono.deferContextual(ctx -> {
+            powerDomain.set(ctx.getOrDefault(POWER_DOMAIN_CONTEXT_KEY, null));
+            return Mono.empty();
+        });
+
+        // When
+        StepVerifier.create(filter.filter(exchange, chain)).verifyComplete();
+
+        // Then
+        assertEquals("kpmg", powerDomain.get());
+    }
+
+    @Test
+    void filter_noTenantHeader_writesNoPowerDomain() {
+        // Given
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/issuer/ping").build());
+        AtomicReference<String> powerDomain = new AtomicReference<>("untouched");
+        WebFilterChain chain = ex -> Mono.deferContextual(ctx -> {
+            powerDomain.set(ctx.getOrDefault(POWER_DOMAIN_CONTEXT_KEY, null));
+            return Mono.empty();
+        });
+
+        // When
+        StepVerifier.create(filter.filter(exchange, chain)).verifyComplete();
+
+        // Then
+        assertNull(powerDomain.get());
     }
 
     /** EUD-253 FR-01 / point 12: the tenant is never deduced from the address. */
