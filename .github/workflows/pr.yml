@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   application-ci:
-    uses: in2workspace/eudistack-devops-workflows/.github/workflows/ecs-api-pr.yml@1335d59e67ca288d91b407996a2e4bf5bb4b092b
+    uses: in2workspace/eudistack-devops-workflows/.github/workflows/ecs-api-pr.yml@1e37440e781ed33fa70a0135201149f559d8f9d0
     with:
       container_image: 'issuer-service'
       container_name: 'issuer-service'
