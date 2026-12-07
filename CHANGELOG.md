@@ -6,7 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed (EUD-390, version 3.17.0)
+### Changed (EUD-390, version 3.18.0)
 
 - **EUD-390 — The Issuer compiles without the private audit starter** (DT-002 AD-12). Gradle builds in two modes, chosen by `enableAudit`: it turns on by itself with GitHub Packages credentials (`GITHUB_TOKEN` or `gpr.token`) and is forced with `-PenableAudit=true|false`. Forced on without credentials, the build fails with a message instead of falling back to the public mode.
   - **Public mode** (no credentials, an outside clone or a PR from a fork): no GitHub Packages repository, no starter, only `src/main` and `src/test`; the audit trail is the no-op.
@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **EUD-390 — CI**: the shared workflows of `eudistack-devops-workflows` build every PR in public mode without any secret (an import of `com.eudistack.auditoria` in `src/main` or `src/test` fails it) and in full mode only on PRs of this repository; `cd-dev.yml` and `release.yml` pass `enable-audit: true`, so DEV, STG and PRO images are built with the starter and their JAR is checked before it is published.
 
 **Deploy note (EUD-390):** merge the shared workflows first and point `pr.yml`, `cd-dev.yml`, `release.yml` and `codeql.yml` at their merge commit (they point at the branch `feature/EUD-390-audit-source-sets` until then). `AUDIT_REQUIRED=true` goes to DEV and STG through the IaC once the new image runs there. Import the project in the IDE with `enableAudit=true` (credentials in `~/.gradle/gradle.properties`) to see `src/audit`.
+
+### Added (tenant power domain, version 3.17.0)
+
+- **Power domain of a tenant.** `public.tenant_registry` gets the nullable column `power_domain`: the domain of the powers (`Power.domain`) the tenant recognizes. Every power decision -- the recognition of the user type, the powers the actions require (E6) and the grant rules (E3, E4, E5 and E9) -- compares with it instead of the tenant name, so tenant `dome-dev2` with `power_domain = DOME` accepts the credentials of client DOME (`domain: "DOME"`) and their administrators grant DOME powers without E9; a power of domain `dome-dev2` is then foreign there. Null or blank keeps the tenant name: nothing changes for any other tenant. The data tenant does not change: schemas, `search_path`, the `tenant` claim the token must carry, the platform tenant and the audit trail stay the tenant name. A `power_domain` that is a platform domain (`EUDISTACK`) is ignored with a warning, so it never makes the platform's power a tenant's. Read with the active tenants of the registry, cached 5 minutes: a change in the database applies within that time. A decision where the power domain is not the tenant name carries `powerDomain` in its trace.
+
+**Deploy note (power domain):** apply `ALTER TABLE public.tenant_registry ADD COLUMN IF NOT EXISTS power_domain VARCHAR(64);` in every environment BEFORE deploying this version (the table belongs to eudistack-platform-dev, not to the Issuer's Flyway): without the column the Issuer cannot read the tenant registry and answers every tenant request with an error. Then set it where needed, for example `UPDATE public.tenant_registry SET power_domain = 'DOME' WHERE schema_name = 'dome-dev2';`.
 
 ### Changed (EUD-270, breaking, version 3.16.3)
 

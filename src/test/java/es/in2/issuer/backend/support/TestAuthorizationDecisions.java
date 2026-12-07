@@ -24,7 +24,8 @@ public final class TestAuthorizationDecisions {
         AuthorizationMatrix.Scope scope = role == UserRole.LEAR
                 ? AuthorizationMatrix.Scope.OWN_ORGANIZATION : AuthorizationMatrix.Scope.ANY_ORGANIZATION;
         Caller caller = new Caller(organizationIdentifier, List.of(), "sandbox", null, null);
-        RecognizedCaller recognized = new RecognizedCaller(caller, readOnly ? "platform" : "sandbox", userType,
+        String tenant = readOnly ? "platform" : "sandbox";
+        RecognizedCaller recognized = new RecognizedCaller(caller, tenant, tenant, userType,
                 role == UserRole.SYSADMIN ? RecognizedCaller.TENANT_ADMIN : userType, readOnly, role == UserRole.SYSADMIN);
         return new AuthorizationDecision("C1", recognized, scope);
     }

@@ -37,6 +37,7 @@ import java.util.Optional;
 import java.util.Objects;
 
 import static es.in2.issuer.backend.shared.domain.util.Constants.PLATFORM_TENANT;
+import static es.in2.issuer.backend.shared.domain.util.Constants.POWER_DOMAIN_CONTEXT_KEY;
 import static es.in2.issuer.backend.shared.domain.util.Constants.TENANT_DOMAIN_CONTEXT_KEY;
 
 /**
@@ -72,9 +73,9 @@ public class PowerAuthorizationServiceImpl implements PowerAuthorizationService 
 
     @Override
     public Mono<RecognizedCaller> recognize(Caller caller) {
-        return requestTenant().flatMap(tenant -> Mono.fromCallable(() -> {
-            requireTenantMatch(caller, tenant, new Trace(null, caller, tenant));
-            return recognize(matrixProvider.current(), caller, tenant);
+        return requestTenant().flatMap(request -> Mono.fromCallable(() -> {
+            requireTenantMatch(caller, request.tenant(), new Trace(null, caller, request.tenant()));
+            return recognize(matrixProvider.current(), caller, request.tenant(), request.powerDomain());
         }));
     }
 
@@ -93,12 +94,12 @@ public class PowerAuthorizationServiceImpl implements PowerAuthorizationService 
     @Override
     public Mono<AuthorizationDecision> authorize(String actionId, Caller caller, String resourceOrganization,
                                                  String resourceId) {
-        return requestTenant().flatMap(tenant -> {
-            Trace trace = new Trace(actionId, caller, tenant)
+        return requestTenant().flatMap(request -> {
+            Trace trace = new Trace(actionId, caller, request.tenant())
                     .with(RESOURCE_ORGANIZATION, resourceOrganization)
                     .with("resourceId", resourceId);
-            return recorded(trace, resourceOf(tenant, resourceOrganization, resourceId),
-                    Mono.defer(() -> decide(trace, actionId, caller, tenant, resourceOrganization, resourceId)));
+            return recorded(trace, resourceOf(request.tenant(), resourceOrganization, resourceId),
+                    Mono.defer(() -> decide(trace, actionId, caller, request, resourceOrganization, resourceId)));
         });
     }
 
@@ -110,13 +111,13 @@ public class PowerAuthorizationServiceImpl implements PowerAuthorizationService 
         return resourceOrganization != null ? "organization:" + resourceOrganization : "tenant:" + tenant;
     }
 
-    private Mono<AuthorizationDecision> decide(Trace trace, String actionId, Caller caller, String tenant,
+    private Mono<AuthorizationDecision> decide(Trace trace, String actionId, Caller caller, RequestTenant request,
                                                String resourceOrganization, String resourceId) {
         AuthorizationMatrix matrix = matrixProvider.current();
         // Recognized first: a denial for a token of another tenant also says what the caller is.
-        RecognizedCaller recognized = recognize(matrix, caller, tenant);
+        RecognizedCaller recognized = recognize(matrix, caller, request.tenant(), request.powerDomain());
         trace.recognized(recognized, recognizingPower(matrix, recognized));
-        requireTenantMatch(caller, tenant, trace);
+        requireTenantMatch(caller, request.tenant(), trace);
         // FR-13: probing ids reads as such. The cross-tenant view may still find it in another schema.
         if (resourceId != null && resourceOrganization == null && !recognized.crossTenantView()) {
             trace.with("resourceFound", false);
@@ -141,25 +142,27 @@ public class PowerAuthorizationServiceImpl implements PowerAuthorizationService 
     public Mono<IssuanceAuthorization> authorizeIssuance(String processId, String credentialConfigurationId, String credentialType,
                                                          String requestedOrganization, JsonNode payload) {
         return callerProvider.current()
-                .flatMap(caller -> requestTenant().flatMap(tenant -> Mono.defer(() -> decideIssuance(
-                        processId, credentialConfigurationId, credentialType, requestedOrganization, payload, caller, tenant))));
+                .flatMap(caller -> requestTenant().flatMap(request -> Mono.defer(() -> decideIssuance(
+                        processId, credentialConfigurationId, credentialType, requestedOrganization, payload, caller, request))));
     }
 
     private Mono<IssuanceAuthorization> decideIssuance(String processId, String credentialConfigurationId, String credentialType,
-                                                       String requestedOrganization, JsonNode payload, Caller caller, String tenant) {
-        Trace trace = new Trace(ISSUE_OWN, caller, tenant)
+                                                       String requestedOrganization, JsonNode payload, Caller caller,
+                                                       RequestTenant request) {
+        Trace trace = new Trace(ISSUE_OWN, caller, request.tenant())
                 .with("processId", processId)
                 .with("credentialConfigurationId", credentialConfigurationId);
         return recorded(trace, "issuance:" + processId, Mono.defer(() -> decideIssuance(
-                trace, credentialConfigurationId, credentialType, requestedOrganization, payload, caller, tenant)));
+                trace, credentialConfigurationId, credentialType, requestedOrganization, payload, caller, request)));
     }
 
     private Mono<IssuanceAuthorization> decideIssuance(Trace trace, String credentialConfigurationId, String credentialType,
-                                                       String requestedOrganization, JsonNode payload, Caller caller, String tenant) {
+                                                       String requestedOrganization, JsonNode payload, Caller caller,
+                                                       RequestTenant request) {
         AuthorizationMatrix matrix = matrixProvider.current();
-        RecognizedCaller recognized = recognize(matrix, caller, tenant);
+        RecognizedCaller recognized = recognize(matrix, caller, request.tenant(), request.powerDomain());
         trace.recognized(recognized, recognizingPower(matrix, recognized));
-        requireTenantMatch(caller, tenant, trace);
+        requireTenantMatch(caller, request.tenant(), trace);
 
         String organization = requestedOrganization == null || requestedOrganization.isBlank()
                 ? caller.organizationIdentifier() : requestedOrganization;
@@ -173,7 +176,7 @@ public class PowerAuthorizationServiceImpl implements PowerAuthorizationService 
         }
 
         List<String> actionIds = issuanceActions(matrix, List.of(credentialConfigurationId, String.valueOf(credentialType)),
-                organization, caller, payload, tenant);
+                organization, caller, payload, recognized.powerDomain());
         try {
             for (String actionId : actionIds) {
                 trace.action(actionId);
@@ -193,8 +196,8 @@ public class PowerAuthorizationServiceImpl implements PowerAuthorizationService 
     @Override
     public Mono<IssuanceAuthorization> authorizeReissue(Caller caller, String processId, String credentialConfigurationId,
                                                         String credentialType, String resourceOrganization, JsonNode payload) {
-        return requestTenant().flatMap(tenant -> Mono.defer(() -> decideReissue(
-                caller, processId, credentialConfigurationId, credentialType, resourceOrganization, payload, tenant)));
+        return requestTenant().flatMap(request -> Mono.defer(() -> decideReissue(
+                caller, processId, credentialConfigurationId, credentialType, resourceOrganization, payload, request)));
     }
 
     /**
@@ -207,20 +210,20 @@ public class PowerAuthorizationServiceImpl implements PowerAuthorizationService 
      */
     private Mono<IssuanceAuthorization> decideReissue(Caller caller, String processId, String credentialConfigurationId,
                                                       String credentialType, String resourceOrganization, JsonNode payload,
-                                                      String tenant) {
+                                                      RequestTenant request) {
         AuthorizationMatrix matrix = matrixProvider.current();
         String organization = Objects.requireNonNullElse(resourceOrganization, "");
-        Trace trace = new Trace(ISSUE_OWN, caller, tenant)
+        Trace trace = new Trace(ISSUE_OWN, caller, request.tenant())
                 .with("reissue", true)
                 .with(RESOURCE_ORGANIZATION, organization)
                 .with("resourceId", processId)
                 .with("credentialConfigurationId", credentialConfigurationId);
-        requireTenantMatch(caller, tenant, trace);
-        RecognizedCaller recognized = recognize(matrix, caller, tenant);
+        requireTenantMatch(caller, request.tenant(), trace);
+        RecognizedCaller recognized = recognize(matrix, caller, request.tenant(), request.powerDomain());
         trace.recognized(recognized, recognizingPower(matrix, recognized));
 
         List<String> actionIds = issuanceActions(matrix, List.of(credentialConfigurationId, String.valueOf(credentialType)),
-                organization, caller, payload, tenant);
+                organization, caller, payload, recognized.powerDomain());
         for (String actionId : actionIds) {
             trace.action(actionId);
             try {
@@ -252,7 +255,7 @@ public class PowerAuthorizationServiceImpl implements PowerAuthorizationService 
      * otherwise), E2 when it is for another organization, and one grant action per power it carries.
      */
     private List<String> issuanceActions(AuthorizationMatrix matrix, List<String> typeNames, String organization,
-                                         Caller caller, JsonNode payload, String tenant) {
+                                         Caller caller, JsonNode payload, String powerDomain) {
         List<String> ids = new ArrayList<>();
         ActionRule certification = matrix.action(ISSUE_PRODUCT_CERTIFICATION);
         boolean productCertification = certification != null && certification.credentialTypesOrEmpty().stream()
@@ -262,7 +265,7 @@ public class PowerAuthorizationServiceImpl implements PowerAuthorizationService 
             ids.add(ISSUE_ON_BEHALF);
         }
         for (Power granted : grantedPowers(payload)) {
-            String grantAction = grantAction(matrix, granted, tenant);
+            String grantAction = grantAction(matrix, granted, powerDomain);
             if (grantAction != null && !ids.contains(grantAction)) {
                 ids.add(grantAction);
             }
@@ -279,18 +282,18 @@ public class PowerAuthorizationServiceImpl implements PowerAuthorizationService 
 
     /**
      * The grant action that decides who may put this power in an attestation, or null when no rule
-     * covers it. A power is outside the tenant when its domain is not the tenant's, and always when
-     * it is a platform domain ({@code EUDISTACK}): a tenant named like one does not make the
+     * covers it. A power is outside the tenant when its domain is not the tenant's power domain, and
+     * always when it is a platform domain ({@code EUDISTACK}): a tenant named like one does not make the
      * platform administrator's power its own.
      */
-    private String grantAction(AuthorizationMatrix matrix, Power granted, String tenant) {
-        boolean outsideTenant = granted.domain() == null || !granted.domain().equalsIgnoreCase(tenant)
+    private String grantAction(AuthorizationMatrix matrix, Power granted, String powerDomain) {
+        boolean outsideTenant = granted.domain() == null || !granted.domain().equalsIgnoreCase(powerDomain)
                 || matrix.isPlatformDomain(granted.domain());
         for (ActionRule action : matrix.actions()) {
             if (outsideTenant && action.grantsOutsideTenant()) {
                 return action.id();
             }
-            if (!outsideTenant && action.grants() != null && action.grants().isGrantedBy(granted, tenant)) {
+            if (!outsideTenant && action.grants() != null && action.grants().isGrantedBy(granted, powerDomain)) {
                 return action.id();
             }
         }
@@ -365,7 +368,7 @@ public class PowerAuthorizationServiceImpl implements PowerAuthorizationService 
         if (action.requiresPower() != null) {
             trace.with("powerEvaluated", action.requiresPower().toString());
             boolean held = recognized.caller().powers().stream()
-                    .anyMatch(p -> action.requiresPower().isHeldBy(p, recognized.tenant()));
+                    .anyMatch(p -> action.requiresPower().isHeldBy(p, recognized.powerDomain()));
             if (!held) {
                 throw deny(trace, reasonFor(actionId), "missing power " + action.requiresPower());
             }
@@ -384,17 +387,22 @@ public class PowerAuthorizationServiceImpl implements PowerAuthorizationService 
         return DENIAL_REASONS.getOrDefault(actionId, Reason.OPERATOR_LACKS_ONBOARDING);
     }
 
-    /** The first user type of the recognition order whose power the caller holds (FR-03). */
-    static RecognizedCaller recognize(AuthorizationMatrix matrix, Caller caller, String tenant) {
+    /**
+     * The first user type of the recognition order whose power the caller holds (FR-03). The powers are
+     * compared with the tenant's power domain; the tenant stays what the caller acts on.
+     */
+    static RecognizedCaller recognize(AuthorizationMatrix matrix, Caller caller, String tenant,
+                                      String configuredPowerDomain) {
+        String powerDomain = powerDomainOf(matrix, tenant, configuredPowerDomain);
         for (String typeId : matrix.recognitionOrder()) {
             UserTypeRule rule = matrix.userTypes().get(typeId);
             List<AuthorizationMatrix.PowerPattern> patterns = rule.recognizedByOrEmpty();
             boolean recognized = patterns.isEmpty() || caller.powers().stream()
-                    .anyMatch(power -> patterns.stream().anyMatch(pattern -> pattern.isHeldBy(power, tenant)));
+                    .anyMatch(power -> patterns.stream().anyMatch(pattern -> pattern.isHeldBy(power, powerDomain)));
             if (recognized) {
                 boolean platformTenant = PLATFORM_TENANT.equals(tenant);
                 boolean readOnly = rule.readOnlyInPlatformTenant() && platformTenant;
-                return new RecognizedCaller(caller, tenant, typeId,
+                return new RecognizedCaller(caller, tenant, powerDomain, typeId,
                         rule.actsAs() != null ? rule.actsAs() : typeId,
                         readOnly, rule.securityTrace() && !platformTenant);
             }
@@ -402,11 +410,29 @@ public class PowerAuthorizationServiceImpl implements PowerAuthorizationService 
         throw new IllegalStateException("Authorization matrix recognizes no user type (missing a catch-all type)");
     }
 
+    /**
+     * The domain the tenant's powers carry: the one the registry sets for it, or the tenant name when it
+     * sets none. A platform domain ({@code EUDISTACK}) is never a tenant's: configured as one it is
+     * ignored, or every holder of the platform's power would act as that tenant's administrator.
+     */
+    static String powerDomainOf(AuthorizationMatrix matrix, String tenant, String configuredPowerDomain) {
+        if (configuredPowerDomain == null || configuredPowerDomain.isBlank()
+                || configuredPowerDomain.equalsIgnoreCase(tenant)) {
+            return tenant;
+        }
+        if (matrix.isPlatformDomain(configuredPowerDomain)) {
+            log.warn("Ignoring power domain '{}' of tenant '{}': it is a platform domain; using the tenant name",
+                    configuredPowerDomain, tenant);
+            return tenant;
+        }
+        return configuredPowerDomain;
+    }
+
     /** FR-13: the caller's power that gave it its user type, on which every scope decision rests. */
     private static String recognizingPower(AuthorizationMatrix matrix, RecognizedCaller recognized) {
         List<AuthorizationMatrix.PowerPattern> patterns = matrix.userTypes().get(recognized.userType()).recognizedByOrEmpty();
         return recognized.caller().powers().stream()
-                .filter(power -> patterns.stream().anyMatch(pattern -> pattern.isHeldBy(power, recognized.tenant())))
+                .filter(power -> patterns.stream().anyMatch(pattern -> pattern.isHeldBy(power, recognized.powerDomain())))
                 .findFirst()
                 .map(power -> power.type() + " · " + power.domain() + " · " + power.function() + " · " + actionsOf(power))
                 .orElse(null);
@@ -428,15 +454,22 @@ public class PowerAuthorizationServiceImpl implements PowerAuthorizationService 
         }
     }
 
-    /** The tenant of the request, set from {@code X-Tenant} by {@code TenantDomainWebFilter} (FR-01). */
-    private static Mono<String> requestTenant() {
+    /**
+     * The tenant of the request, set from {@code X-Tenant} by {@code TenantDomainWebFilter} (FR-01), with the
+     * power domain the filter resolved for it -- null when absent, which reads as the tenant name.
+     */
+    private static Mono<RequestTenant> requestTenant() {
         return Mono.deferContextual(ctx -> {
             String tenant = ctx.getOrDefault(TENANT_DOMAIN_CONTEXT_KEY, null);
             if (tenant == null || tenant.isBlank()) {
                 return Mono.error(new TenantMismatchException("Tenant context is required (missing X-Tenant header)"));
             }
-            return Mono.just(tenant);
+            return Mono.just(new RequestTenant(tenant, ctx.getOrDefault(POWER_DOMAIN_CONTEXT_KEY, null)));
         });
+    }
+
+    /** The request's tenant and the power domain configured for it (null: the tenant name). */
+    private record RequestTenant(String tenant, String powerDomain) {
     }
 
     private LearIssuancePolicyException deny(Trace trace, Reason reason, String message) {
@@ -501,6 +534,9 @@ public class PowerAuthorizationServiceImpl implements PowerAuthorizationService 
 
         Trace recognized(RecognizedCaller recognized, String recognizedByPower) {
             with("userType", recognized.userType());
+            if (!recognized.tenant().equals(recognized.powerDomain())) {
+                with("powerDomain", recognized.powerDomain());
+            }
             with("recognizedByPower", recognizedByPower);
             with("actsAs", recognized.actsAs());
             return with("securityAction", recognized.securityAction());

@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS public.tenant_registry (
     tenant_type   VARCHAR(20)  NOT NULL DEFAULT 'simple',
     status        VARCHAR(20)  NOT NULL DEFAULT 'active',
     created_at    TIMESTAMPTZ  NOT NULL DEFAULT now(),
-    updated_at    TIMESTAMPTZ  NOT NULL DEFAULT now()
+    updated_at    TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    power_domain  VARCHAR(64)
 );
 
 INSERT INTO public.tenant_registry (schema_name, display_name, tenant_type) VALUES

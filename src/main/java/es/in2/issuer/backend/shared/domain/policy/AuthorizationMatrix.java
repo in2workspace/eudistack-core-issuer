@@ -31,7 +31,10 @@ public record AuthorizationMatrix(
         @JsonProperty("actions") List<ActionRule> actions
 ) {
 
-    /** Placeholder in a power's domain that stands for the request's tenant. */
+    /**
+     * Placeholder in a power's domain that stands for the request tenant's power domain: the tenant name, or
+     * the {@code power_domain} its registry entry sets.
+     */
     public static final String TENANT_PLACEHOLDER = "{tenant}";
 
     public ActionRule action(String actionId) {
@@ -210,16 +213,16 @@ public record AuthorizationMatrix(
                     "Incomplete power pattern in " + where + ": type, domain, function and action are required");
         }
 
-        public String resolvedDomain(String tenant) {
-            return TENANT_PLACEHOLDER.equals(domain) ? tenant : domain;
+        public String resolvedDomain(String powerDomain) {
+            return TENANT_PLACEHOLDER.equals(domain) ? powerDomain : domain;
         }
 
-        /** Whether a power held by the caller satisfies this pattern in the given tenant. */
-        public boolean isHeldBy(Power power, String tenant) {
+        /** Whether a power held by the caller satisfies this pattern in a tenant of the given power domain. */
+        public boolean isHeldBy(Power power, String powerDomain) {
             return power != null
                     && Objects.equals(type, power.type())
                     && Objects.equals(function, power.function())
-                    && domainMatches(power.domain(), tenant)
+                    && domainMatches(power.domain(), powerDomain)
                     && hasAction(power, action);
         }
 
@@ -228,17 +231,17 @@ public record AuthorizationMatrix(
          * type is compared ignoring case: a granted {@code Domain} is not a valid power, but it must not
          * slip past the check of who may grant it.
          */
-        public boolean isGrantedBy(Power power, String tenant) {
+        public boolean isGrantedBy(Power power, String powerDomain) {
             return power != null
                     && type != null && type.equalsIgnoreCase(power.type())
                     && Objects.equals(function, power.function())
-                    && domainMatches(power.domain(), tenant)
+                    && domainMatches(power.domain(), powerDomain)
                     && hasAction(power, action);
         }
 
-        private boolean domainMatches(String powerDomain, String tenant) {
-            String expected = resolvedDomain(tenant);
-            return expected != null && expected.equalsIgnoreCase(powerDomain);
+        private boolean domainMatches(String domainOfPower, String powerDomain) {
+            String expected = resolvedDomain(powerDomain);
+            return expected != null && expected.equalsIgnoreCase(domainOfPower);
         }
 
         public static boolean hasAction(Power power, String action) {

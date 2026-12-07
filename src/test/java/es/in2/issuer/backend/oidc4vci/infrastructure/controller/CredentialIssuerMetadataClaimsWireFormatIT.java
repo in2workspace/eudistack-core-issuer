@@ -68,7 +68,8 @@ class CredentialIssuerMetadataClaimsWireFormatIT {
                         tenant_type  VARCHAR,
                         status       VARCHAR,
                         created_at   TIMESTAMPTZ DEFAULT now(),
-                        updated_at   TIMESTAMPTZ DEFAULT now()
+                        updated_at   TIMESTAMPTZ DEFAULT now(),
+                        power_domain VARCHAR(64)
                     )
                     """);
             stmt.execute("""

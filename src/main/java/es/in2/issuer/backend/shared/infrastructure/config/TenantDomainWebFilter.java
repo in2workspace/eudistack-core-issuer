@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import static es.in2.issuer.backend.shared.domain.util.Constants.POWER_DOMAIN_CONTEXT_KEY;
 import static es.in2.issuer.backend.shared.domain.util.Constants.TENANT_DOMAIN_CONTEXT_KEY;
 import static es.in2.issuer.backend.shared.domain.util.Constants.X_TENANT_HEADER;
 import static es.in2.issuer.backend.shared.domain.util.EndpointsConstants.HEALTH_PATH;
@@ -39,6 +40,10 @@ import static es.in2.issuer.backend.shared.domain.util.EndpointsConstants.PROMET
  *
  * <p>Environment suffixes such as {@code -stg}, {@code -dev} and {@code -pre}
  * are stripped before the registry lookup.
+ *
+ * <p>Alongside the tenant it stores the domain of the powers the tenant recognizes
+ * ({@code tenant_registry.power_domain}, the tenant name when unset) under
+ * {@code POWER_DOMAIN_CONTEXT_KEY}. Only the power decisions read it; data isolation stays on the tenant.
  *
  * <p>Returns 400 if the identifier is malformed, 404 if the tenant does not exist in
  * {@code tenant_registry}.
@@ -87,8 +92,11 @@ public class TenantDomainWebFilter implements WebFilter {
                     }
 
                     exchange.getAttributes().put(TENANT_DOMAIN_CONTEXT_KEY, resolvedTenant);
-                    return chain.filter(exchange)
-                            .contextWrite(ctx -> ctx.put(TENANT_DOMAIN_CONTEXT_KEY, resolvedTenant));
+                    return tenantRegistryService.getPowerDomain(resolvedTenant)
+                            .defaultIfEmpty(resolvedTenant)
+                            .flatMap(powerDomain -> chain.filter(exchange)
+                                    .contextWrite(ctx -> ctx.put(TENANT_DOMAIN_CONTEXT_KEY, resolvedTenant)
+                                            .put(POWER_DOMAIN_CONTEXT_KEY, powerDomain)));
                 });
     }
 
