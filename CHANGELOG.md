@@ -6,11 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.17.0] - 2026-12-09
+
 ### Added (tenant power domain, version 3.17.0)
 
 - **Power domain of a tenant.** `public.tenant_registry` gets the nullable column `power_domain`: the domain of the powers (`Power.domain`) the tenant recognizes. Every power decision -- the recognition of the user type, the powers the actions require (E6) and the grant rules (E3, E4, E5 and E9) -- compares with it instead of the tenant name, so tenant `dome-dev2` with `power_domain = DOME` accepts the credentials of client DOME (`domain: "DOME"`) and their administrators grant DOME powers without E9; a power of domain `dome-dev2` is then foreign there. Null or blank keeps the tenant name: nothing changes for any other tenant. The data tenant does not change: schemas, `search_path`, the `tenant` claim the token must carry, the platform tenant and the audit trail stay the tenant name. A `power_domain` that is a platform domain (`EUDISTACK`) is ignored with a warning, so it never makes the platform's power a tenant's. Read with the active tenants of the registry, cached 5 minutes: a change in the database applies within that time. A decision where the power domain is not the tenant name carries `powerDomain` in its trace.
 
 **Deploy note (power domain):** apply `ALTER TABLE public.tenant_registry ADD COLUMN IF NOT EXISTS power_domain VARCHAR(64);` in every environment BEFORE deploying this version (the table belongs to eudistack-platform-dev, not to the Issuer's Flyway): without the column the Issuer cannot read the tenant registry and answers every tenant request with an error. Then set it where needed, for example `UPDATE public.tenant_registry SET power_domain = 'DOME' WHERE schema_name = 'dome-dev2';`.
+
+## [Unreleased]
 
 ### Changed (EUD-270, breaking, version 3.16.3)
 
