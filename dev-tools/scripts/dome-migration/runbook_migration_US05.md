@@ -8,7 +8,7 @@
 | **Sistema origen** | `issuer.credential_procedure` — IONOS Postgres · schema `issuer` · base `identity` |
 | **Sistema destino** | `dome_issuer.issuance` — EUDIStack / AWS RDS |
 | **Volumen PRD** | 1 224 registros |
-| **Revisión** | 1.4 · 2026-12-03 — tenant destino configurable (`TARGET_SCHEMA`, admite guion); el ETL rellena `last_changed_at` y `subject_search` y fuerza el reindexado de identificadores de búsqueda (issuer V20–V22) · 1.3 · 2026-10-16 — añadido rollback del paso 4 (`05_backfill_created_at_rollback.py`) · 1.2 · 2026-10-15 — una fecha posterior a `updated_at` deja de ser aviso y omite la fila (`SKIPPED_AFTER_UPDATED_AT`) · 1.1 · 2026-10-14 — añadido paso 4 (backfill de `created_at`) |
+| **Revisión** | 1.5 · 2026-12-10 — exportación (4.1) con `\copy` en una sola línea y sesión de solo lectura · 1.4 · 2026-12-03 — tenant destino configurable (`TARGET_SCHEMA`, admite guion); el ETL rellena `last_changed_at` y `subject_search` y fuerza el reindexado de identificadores de búsqueda (issuer V20–V22) · 1.3 · 2026-10-16 — añadido rollback del paso 4 (`05_backfill_created_at_rollback.py`) · 1.2 · 2026-10-15 — una fecha posterior a `updated_at` deja de ser aviso y omite la fila (`SKIPPED_AFTER_UPDATED_AT`) · 1.1 · 2026-10-14 — añadido paso 4 (backfill de `created_at`) |
 
 ---
 
@@ -82,40 +82,30 @@ pip install -r requirements.txt
 
 ### 4.1 Extraer CSV de IONOS
 
-Conectar a la BD de IONOS (base `identity`) y exportar la tabla completa. El orden de columnas debe ser exactamente este:
+Conectar con `psql` a la BD de IONOS (base `identity`, esquema `issuer`; en DOME, usuario `identity_issuer`) y exportar la tabla completa. El orden de columnas debe ser exactamente el del `\copy` siguiente.
+
+En `psql`, un comando con barra invertida (`\copy`, `\cd`…) termina al final de la línea y se come lo que venga detrás en ella: cada `\copy` va en **una sola línea** y se pega solo. Pegar los comandos de uno en uno:
 
 ```sql
--- Ejecutar dentro de psql conectado a la base 'identity' en IONOS
-\COPY (
-  SELECT
-    procedure_id,
-    credential_id,
-    credential_format,
-    credential_decoded,
-    credential_encoded,
-    credential_status,
-    organization_identifier,
-    subject,
-    valid_until,
-    credential_type,
-    operation_mode,
-    signature_mode,
-    email,
-    created_at,
-    created_by,
-    updated_at,
-    updated_by,
-    notification_id
-  FROM issuer.credential_procedure
-  ORDER BY procedure_id
-) TO '/tmp/credential_procedure_YYYYMMDD.csv' WITH CSV HEADER;
+SET default_transaction_read_only = on;
+```
+```sql
+\cd <carpeta donde dejar el CSV>
+```
+```sql
+\copy (SELECT procedure_id, credential_id, credential_format, credential_decoded, credential_encoded, credential_status, organization_identifier, subject, valid_until, credential_type, operation_mode, signature_mode, email, created_at, created_by, updated_at, updated_by, notification_id FROM issuer.credential_procedure ORDER BY procedure_id) TO 'credential_procedure.csv' WITH CSV HEADER
+```
+```sql
+SELECT credential_status, count(*) FROM issuer.credential_procedure GROUP BY 1 ORDER BY 1;
 ```
 
-O desde la shell (sustituyendo las credenciales reales):
+El `SET` deja la sesión en solo lectura (evita escribir en el origen por error). `COPY <n>` debe coincidir con la suma del recuento por estado. En la misma sesión se pueden exportar las listas de estado (`status-list/00_export_source.sql`, runbook de listas §4.1) y los reintentos (`procedure-retry/00_export_source.sql` del adaptador) con `\i <ruta del script>`.
+
+O desde la shell, sin sesión interactiva:
 
 ```bash
-psql -h <IONOS_HOST> -U <IONOS_USER> -d identity \
-  -c "\COPY (SELECT procedure_id, credential_id, credential_format, credential_decoded, credential_encoded, credential_status, organization_identifier, subject, valid_until, credential_type, operation_mode, signature_mode, email, created_at, created_by, updated_at, updated_by, notification_id FROM issuer.credential_procedure ORDER BY procedure_id) TO '/tmp/credential_procedure.csv' WITH CSV HEADER;"
+psql "host=<IONOS_HOST> port=5432 dbname=identity user=<IONOS_USER> sslmode=require" \
+  -c "\copy (SELECT procedure_id, credential_id, credential_format, credential_decoded, credential_encoded, credential_status, organization_identifier, subject, valid_until, credential_type, operation_mode, signature_mode, email, created_at, created_by, updated_at, updated_by, notification_id FROM issuer.credential_procedure ORDER BY procedure_id) TO 'credential_procedure.csv' WITH CSV HEADER"
 ```
 
 Transferir el CSV resultante a la máquina donde se ejecutarán estos scripts.
