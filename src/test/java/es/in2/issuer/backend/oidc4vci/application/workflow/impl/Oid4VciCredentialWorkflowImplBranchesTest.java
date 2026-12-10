@@ -115,8 +115,8 @@ class Oid4VciCredentialWorkflowImplBranchesTest {
                 credentialSignerWorkflow, proofValidationService, issuanceService,
                 credentialIssuerMetadataService, genericCredentialBuilder, credentialProfileRegistry,
                 statusListWorkflow, enrichmentCacheStore, notificationCacheStore, credentialIssuedLogger,
-                new HolderDidFallbackAuditor(auditService), auditService, new NoOpAuditTrailAdapter(),
-                new IssuanceCompletionRecorder(new NoOpAuditTrailAdapter(), tenantSigningConfigService, issuerCertificateService),
+                new HolderDidFallbackAuditor(auditService), auditService, new NoOpAuditTrailAdapter(false),
+                new IssuanceCompletionRecorder(new NoOpAuditTrailAdapter(false), tenantSigningConfigService, issuerCertificateService),
                 passThroughTransactions());
         // The completion is always reported now, so the recorder looks the provider up: none here
         lenient().when(tenantSigningConfigService.getActiveSigningConfig()).thenReturn(Mono.empty());

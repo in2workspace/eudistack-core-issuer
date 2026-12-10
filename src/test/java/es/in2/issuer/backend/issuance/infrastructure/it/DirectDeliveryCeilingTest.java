@@ -145,7 +145,7 @@ class DirectDeliveryCeilingTest {
                 issuanceProperties,
                 schemaDeliveryCeiling,
                 holderDidFallbackAuditor,
-                new NoOpAuditTrailAdapter(),
+                new NoOpAuditTrailAdapter(false),
                 mock(IssuanceCompletionRecorder.class),
                 mock(TransactionalOperator.class),
                 tenantCredentialProfileService,

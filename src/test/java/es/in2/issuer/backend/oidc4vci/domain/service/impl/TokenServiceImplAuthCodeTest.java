@@ -97,7 +97,7 @@ class TokenServiceImplAuthCodeTest {
                 issuerStateCacheStore,
                 apiClientAuthenticationService,
                 clientAttestationValidationService,
-                new NoOpAuditTrailAdapter()
+                new NoOpAuditTrailAdapter(false)
         );
     }
 
