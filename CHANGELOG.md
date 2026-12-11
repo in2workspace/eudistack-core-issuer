@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security (EUD-403, version 3.18.1)
+
+- **EUD-403 — The Issuer ignores the `X-ID-Token` header and takes the user of the request only from the verified access token.** The header was decoded without checking its signature, issuer or expiry, so a request with a valid access token could name somebody else in `created_by`, `updated_by` and the `auth.success` event. `DualTokenServerAuthenticationConverter` no longer reads it, `DualTokenAuthentication` carries only the access token and the request exchange, and `CustomAuthenticationManager` resolves the principal with `JWTService#resolvePrincipal` on the verified access token. A request that still sends the header (the DOME adapter does) is not rejected: the header is simply ignored. Closes the debt «Restos de X-Id-Token» of the issuance API design (EUD-254 design 1.0, §10). The `aud` check of the access token is out of scope.
+
 ### Changed (EUD-390, version 3.18.0)
 
 - **EUD-390 — The Issuer compiles without the private audit starter** (DT-002 AD-12). Gradle builds in two modes, chosen by `enableAudit`: it turns on by itself with GitHub Packages credentials (`GITHUB_TOKEN` or `gpr.token`) and is forced with `-PenableAudit=true|false`. Forced on without credentials, the build fails with a message instead of falling back to the public mode.

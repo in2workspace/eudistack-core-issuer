@@ -461,8 +461,8 @@ class RevocationControllerIT {
     }
 
     /**
-     * The X-ID-Token is read without checking its signature: one naming somebody else must not change the
-     * actor, which only the verified access token names.
+     * The X-ID-Token is ignored (EUD-403): one naming somebody else must not change the actor, which only the
+     * verified access token names.
      */
     @Test
     void revoke_withAForgedIdToken_tracesTheActorOfTheAccessToken() throws Exception {

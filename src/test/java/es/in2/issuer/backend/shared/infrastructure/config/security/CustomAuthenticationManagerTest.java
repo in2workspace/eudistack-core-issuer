@@ -18,6 +18,8 @@ import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.ReactiveSecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
@@ -27,11 +29,16 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -86,7 +93,7 @@ class CustomAuthenticationManagerTest {
     }
 
     private Authentication authFor(String token, ServerWebExchange ex) {
-        return new DualTokenAuthentication(token, null, ex);
+        return new DualTokenAuthentication(token, ex);
     }
 
     // ── exact-match: issuer-backend token ───────────────────────────────
@@ -231,5 +238,94 @@ class CustomAuthenticationManagerTest {
 
         verify(verifierService, never()).verifyToken(anyString());
         verify(verifierService, never()).verifyTokenWithoutExpiration(anyString());
+    }
+
+    // -- the principal comes only from the verified access token (EUD-403) --
+
+    private static final String ACCESS_TOKEN_EMAIL = "alice@example.com";
+    private static final String FORGED_EMAIL = "victim@example.com";
+
+    private static String verifierTokenFor(String email) {
+        long now = Instant.now().getEpochSecond();
+        String header = base64UrlEncode("{\"alg\":\"ES256\",\"typ\":\"JWT\"}");
+        String payload = base64UrlEncode("{\"iss\":\"" + VERIFIER_BASE_URL + "\",\"email\":\"" + email
+                + "\",\"iat\":" + now + ",\"exp\":" + (now + 3600) + "}");
+        return header + "." + payload + "." + base64UrlEncode("verified-signature");
+    }
+
+    private static String forgedIdToken() {
+        String header = base64UrlEncode("{\"alg\":\"none\",\"typ\":\"JWT\"}");
+        String payload = base64UrlEncode("{\"email\":\"" + FORGED_EMAIL + "\",\"sub\":\"" + FORGED_EMAIL + "\"}");
+        return header + "." + payload + ".not-a-signature";
+    }
+
+    private Mono<Authentication> authenticateRequest(String accessToken, String idTokenHeader) {
+        MockServerHttpRequest.BaseBuilder<?> request = MockServerHttpRequest.post(ISSUER_BASE_URL + "/api/v1/issuances")
+                .header("Authorization", "Bearer " + accessToken);
+        if (idTokenHeader != null) {
+            request.header("X-ID-Token", idTokenHeader);
+        }
+        return new DualTokenServerAuthenticationConverter()
+                .convert(MockServerWebExchange.from(request))
+                .flatMap(authenticationManager::authenticate);
+    }
+
+    private void principalIsTheEmailClaim() {
+        doAnswer(inv -> {
+            String email = inv.<Jwt>getArgument(0).getClaimAsString("email");
+            return email == null ? "anonymous" : email;
+        }).when(jwtService).resolvePrincipal(any());
+    }
+
+    @Test
+    void authenticate_withAForgedIdToken_namesTheUserOfTheAccessToken() {
+        String accessToken = verifierTokenFor(ACCESS_TOKEN_EMAIL);
+        when(verifierService.verifyToken(accessToken)).thenReturn(Mono.empty());
+        principalIsTheEmailClaim();
+
+        Authentication auth = authenticateRequest(accessToken, forgedIdToken()).block();
+
+        assertEquals(ACCESS_TOKEN_EMAIL, auth.getName());
+        assertEquals(accessToken, ((JwtAuthenticationToken) auth).getToken().getTokenValue());
+        verify(jwtService).resolvePrincipal(argThat(jwt -> accessToken.equals(jwt.getTokenValue())));
+        verify(auditService).auditSuccess(eq("auth.success"), eq(ACCESS_TOKEN_EMAIL), isNull(), isNull(), eq(Map.of()));
+        verify(auditService, never()).auditSuccess(anyString(), eq(FORGED_EMAIL), any(), any(), any());
+    }
+
+    @Test
+    void authenticate_withAForgedIdToken_recordsTheUserOfTheAccessTokenAsCreatedBy() {
+        String accessToken = verifierTokenFor(ACCESS_TOKEN_EMAIL);
+        when(verifierService.verifyToken(accessToken)).thenReturn(Mono.empty());
+        principalIsTheEmailClaim();
+
+        Authentication auth = authenticateRequest(accessToken, forgedIdToken()).block();
+
+        StepVerifier.create(new R2dbcAuditingConfig().auditorProvider().getCurrentAuditor()
+                        .contextWrite(ReactiveSecurityContextHolder.withAuthentication(auth)))
+                .expectNext(ACCESS_TOKEN_EMAIL)
+                .verifyComplete();
+    }
+
+    @Test
+    void authenticate_withAnUnreadableIdToken_stillAuthenticatesWithTheAccessToken() {
+        String accessToken = verifierTokenFor(ACCESS_TOKEN_EMAIL);
+        when(verifierService.verifyToken(accessToken)).thenReturn(Mono.empty());
+        principalIsTheEmailClaim();
+
+        StepVerifier.create(authenticateRequest(accessToken, "not-even-a-jwt"))
+                .assertNext(auth -> assertEquals(ACCESS_TOKEN_EMAIL, auth.getName()))
+                .verifyComplete();
+    }
+
+    @Test
+    void authenticate_withoutIdToken_namesTheUserOfTheAccessToken() {
+        String accessToken = verifierTokenFor(ACCESS_TOKEN_EMAIL);
+        when(verifierService.verifyToken(accessToken)).thenReturn(Mono.empty());
+        principalIsTheEmailClaim();
+
+        StepVerifier.create(authenticateRequest(accessToken, null))
+                .assertNext(auth -> assertEquals(ACCESS_TOKEN_EMAIL, auth.getName()))
+                .verifyComplete();
+        verify(auditService).auditSuccess(eq("auth.success"), eq(ACCESS_TOKEN_EMAIL), isNull(), isNull(), eq(Map.of()));
     }
 }
