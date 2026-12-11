@@ -7,7 +7,7 @@ import org.springframework.web.server.ServerWebExchange;
 import java.util.Objects;
 
 /**
- * Pre-authenticated token carrying the raw access / id tokens and a reference
+ * Pre-authenticated token carrying the raw access token and a reference
  * to the live {@link ServerWebExchange}.
  *
  * <p>Spring Security's {@code AuthenticationWebFilter} runs the
@@ -22,19 +22,15 @@ import java.util.Objects;
 public final class DualTokenAuthentication extends AbstractAuthenticationToken {
 
     private final String accessToken;
-    @Nullable private final String idToken;
     @Nullable private final ServerWebExchange requestExchange;
 
-    public DualTokenAuthentication(String accessToken, @Nullable String idToken) {
-        this(accessToken, idToken, null);
+    public DualTokenAuthentication(String accessToken) {
+        this(accessToken, null);
     }
 
-    public DualTokenAuthentication(String accessToken,
-                                   @Nullable String idToken,
-                                   @Nullable ServerWebExchange requestExchange) {
+    public DualTokenAuthentication(String accessToken, @Nullable ServerWebExchange requestExchange) {
         super(null);
         this.accessToken = accessToken;
-        this.idToken = idToken;
         this.requestExchange = requestExchange;
         setAuthenticated(false);
     }
@@ -44,15 +40,12 @@ public final class DualTokenAuthentication extends AbstractAuthenticationToken {
 
     @Override
     public Object getPrincipal() {
-        // At this stage, the authentication request only carries the raw tokens (access and optional ID token).
+        // At this stage, the authentication request only carries the raw access token.
         // The user's identity ("principal") is not yet known — this instance represents a pre-authenticated state.
         // Once the tokens are validated by an AuthenticationProvider, a new Authentication object will be created
         // with the proper principal (e.g., a Jwt or UserDetails instance) and marked as authenticated.
         return "N/A";
     }
-
-    @Nullable
-    public String getIdToken() { return idToken; }
 
     /**
      * Live exchange of the request that produced this auth token, or null
@@ -67,13 +60,12 @@ public final class DualTokenAuthentication extends AbstractAuthenticationToken {
         if (!(o instanceof DualTokenAuthentication that)) return false;
         if (!super.equals(o)) return false;
         return Objects.equals(this.accessToken, that.accessToken)
-                && Objects.equals(this.idToken, that.idToken)
                 && Objects.equals(this.requestExchange, that.requestExchange);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(super.hashCode(), accessToken, idToken, requestExchange);
+        return Objects.hash(super.hashCode(), accessToken, requestExchange);
     }
 
     @Override

@@ -12,14 +12,12 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class DualTokenServerAuthenticationConverterTest {
 
-    private final es.in2.issuer.backend.shared.infrastructure.config.security.DualTokenServerAuthenticationConverter converter =
-            new es.in2.issuer.backend.shared.infrastructure.config.security.DualTokenServerAuthenticationConverter();
+    private final DualTokenServerAuthenticationConverter converter = new DualTokenServerAuthenticationConverter();
 
     @Test
-    void convert_withValidBearerAndIdToken_returnsDualTokenAuth_carryingExchange() {
+    void convert_withValidBearer_returnsDualTokenAuth_carryingExchange() {
         MockServerHttpRequest request = MockServerHttpRequest.get("/api/resource")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer access-123")
-                .header("X-ID-Token", "id-456")
                 .build();
         MockServerWebExchange exchange = MockServerWebExchange.from(request);
 
@@ -27,32 +25,37 @@ class DualTokenServerAuthenticationConverterTest {
 
         StepVerifier.create(result)
                 .assertNext(auth -> {
-                    assertTrue(auth instanceof es.in2.issuer.backend.shared.infrastructure.config.security.DualTokenAuthentication);
-                    es.in2.issuer.backend.shared.infrastructure.config.security.DualTokenAuthentication dual = (es.in2.issuer.backend.shared.infrastructure.config.security.DualTokenAuthentication) auth;
+                    DualTokenAuthentication dual = assertInstanceOf(DualTokenAuthentication.class, auth);
                     assertEquals("access-123", dual.getCredentials());
-                    assertEquals("id-456", dual.getIdToken());
                     assertEquals("N/A", dual.getPrincipal());
                     assertFalse(dual.isAuthenticated());
-                    // The live exchange must travel through for the manager to use.
                     assertSame(exchange, dual.getRequestExchange());
                 })
                 .verifyComplete();
     }
 
     @Test
-    void convert_withValidBearerAndBlankIdToken_setsIdTokenNull() {
-        MockServerHttpRequest request = MockServerHttpRequest.get("/api/resource")
+    void convert_withAnIdTokenHeader_ignoresIt() {
+        MockServerHttpRequest request = MockServerHttpRequest.post("/api/v1/issuances")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer access-123")
-                .header("X-ID-Token", "   ") // blank -> should become null
+                .header("X-ID-Token", "eyJhbGciOiJub25lIn0.eyJlbWFpbCI6InZpY3RpbUBleGFtcGxlLmNvbSJ9.forged")
                 .build();
         MockServerWebExchange exchange = MockServerWebExchange.from(request);
 
         StepVerifier.create(converter.convert(exchange))
-                .assertNext(auth -> {
-                    es.in2.issuer.backend.shared.infrastructure.config.security.DualTokenAuthentication dual = (es.in2.issuer.backend.shared.infrastructure.config.security.DualTokenAuthentication) auth;
-                    assertEquals("access-123", dual.getCredentials());
-                    assertNull(dual.getIdToken());
-                })
+                .assertNext(auth -> assertEquals(new DualTokenAuthentication("access-123", exchange), auth))
+                .verifyComplete();
+    }
+
+    @Test
+    void convert_withDPoPScheme_extractsTheAccessToken() {
+        MockServerHttpRequest request = MockServerHttpRequest.get("/api/resource")
+                .header(HttpHeaders.AUTHORIZATION, "DPoP access-456")
+                .build();
+        MockServerWebExchange exchange = MockServerWebExchange.from(request);
+
+        StepVerifier.create(converter.convert(exchange))
+                .assertNext(auth -> assertEquals("access-456", auth.getCredentials()))
                 .verifyComplete();
     }
 
@@ -64,11 +67,7 @@ class DualTokenServerAuthenticationConverterTest {
         MockServerWebExchange exchange = MockServerWebExchange.from(request);
 
         StepVerifier.create(converter.convert(exchange))
-                .assertNext(auth -> {
-                    es.in2.issuer.backend.shared.infrastructure.config.security.DualTokenAuthentication dual = (es.in2.issuer.backend.shared.infrastructure.config.security.DualTokenAuthentication) auth;
-                    assertEquals("abc123", dual.getCredentials());
-                    assertNull(dual.getIdToken());
-                })
+                .assertNext(auth -> assertEquals("abc123", auth.getCredentials()))
                 .verifyComplete();
     }
 
@@ -78,7 +77,18 @@ class DualTokenServerAuthenticationConverterTest {
         MockServerWebExchange exchange = MockServerWebExchange.from(request);
 
         StepVerifier.create(converter.convert(exchange))
-                .verifyComplete(); // Mono.empty()
+                .verifyComplete();
+    }
+
+    @Test
+    void convert_withOnlyAnIdTokenHeader_returnsEmpty() {
+        MockServerHttpRequest request = MockServerHttpRequest.get("/no-auth")
+                .header("X-ID-Token", "id-456")
+                .build();
+        MockServerWebExchange exchange = MockServerWebExchange.from(request);
+
+        StepVerifier.create(converter.convert(exchange))
+                .verifyComplete();
     }
 
     @Test
@@ -89,7 +99,7 @@ class DualTokenServerAuthenticationConverterTest {
         MockServerWebExchange exchange = MockServerWebExchange.from(request);
 
         StepVerifier.create(converter.convert(exchange))
-                .verifyComplete(); // Mono.empty()
+                .verifyComplete();
     }
 
     @Test
@@ -100,12 +110,7 @@ class DualTokenServerAuthenticationConverterTest {
         MockServerWebExchange exchange = MockServerWebExchange.from(request);
 
         StepVerifier.create(converter.convert(exchange))
-                .assertNext(auth -> {
-                    es.in2.issuer.backend.shared.infrastructure.config.security.DualTokenAuthentication dual = (es.in2.issuer.backend.shared.infrastructure.config.security.DualTokenAuthentication) auth;
-                    // substring(7).trim() -> empty string
-                    assertEquals("", dual.getCredentials());
-                    assertNull(dual.getIdToken());
-                })
+                .assertNext(auth -> assertEquals("", auth.getCredentials()))
                 .verifyComplete();
     }
 }
