@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (EUD-405, version 3.18.1)
+
+- **EUD-405 — The revocation reason no longer reaches the application log** (security convention SEC-23). The revocation lines of the `AUDIT` log (`credential.revoke.attempted`, `credential.revoked`, `credential.revoke.failed`, and `credential.revoke.skipped` and `credential.revoke.failed` of the revocation instructions of the queue) carried the free-text reason in `reason`, where a name or a document number typed by the operator stayed in clear in the console and in OpenObserve. They now carry `reasonProvided` (`true`/`false`) and `reasonLength` (code points of the sanitized reason, at most 280; `0` without one). The full reason stays only in the `Revocation` event of the encrypted audit trail (EUD-247 AD-6), with no change of shape. Logs already written are not purged: they expire with each environment's retention.
+- **EUD-405 — Invisible Unicode format characters are stripped** (category Cf: zero-width characters U+200B–U+200F, bidirectional controls U+202A–U+202E and U+2066–U+2069, U+2060, U+FEFF...). `LogSanitizer` drops them from every value it sanitizes for a log line, besides the control characters, NEL, LS and PS; the `revocation_reason` of the `Revocation` event drops them too, before the JWT redaction, so a token split by zero-width spaces is still redacted. The length limit applies afterwards. Consequences: a reason made only of them is `not-provided` in the `Revocation` event, and `POST /api/v1/issuances/{id}/revocation` rejects it with `400` and the violation `reason` `is required`, as it already did with one made only of control characters; a revocation-instruction `messageId` that contains one is rejected as a permanent error, like one with control characters; the zero-width joiner of a composed emoji is dropped, so it shows as its parts.
+
 ### Changed (EUD-390, version 3.18.0)
 
 - **EUD-390 — The Issuer compiles without the private audit starter** (DT-002 AD-12). Gradle builds in two modes, chosen by `enableAudit`: it turns on by itself with GitHub Packages credentials (`GITHUB_TOKEN` or `gpr.token`) and is forced with `-PenableAudit=true|false`. Forced on without credentials, the build fails with a message instead of falling back to the public mode.
