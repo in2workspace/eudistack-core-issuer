@@ -170,8 +170,8 @@ class CatalogEntryChangeAuditorTest {
     }
 
     /**
-     * B1 (EUD-323 review): the principal name can come from an unverified {@code X-ID-Token}; the event names
-     * the person of the verified access token instead, for a change and for a denied write.
+     * B1 (EUD-323 review): the event names the person of the verified access token, not the principal name,
+     * for a change and for a denied write.
      */
     @Test
     void audit_withAForgedPrincipalName_recordsThePersonOfTheVerifiedAccessToken() {
