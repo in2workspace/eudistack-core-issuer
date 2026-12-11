@@ -10,10 +10,10 @@ class LogSanitizerTest {
 
     @ParameterizedTest
     @ValueSource(strings = {
-            "​", "‌", "‍", "‎", "‏",
-            "‪", "‫", "‬", "‭", "‮",
-            "⁠", "⁦", "⁧", "⁨", "⁩",
-            "﻿", "­", "󠀁"})
+            "\u200B", "\u200C", "\u200D", "\u200E", "\u200F",
+            "\u202A", "\u202B", "\u202C", "\u202D", "\u202E",
+            "\u2060", "\u2066", "\u2067", "\u2068", "\u2069",
+            "\uFEFF", "\u00AD", "\uDB40\uDC01"})
     void sanitize_removesEveryUnicodeFormatCharacter(String formatCharacter) {
         assertThat(LogSanitizer.sanitize("abc" + formatCharacter + "def", LogSanitizer.MAX_VALUE_LENGTH))
                 .isEqualTo("abcdef");
@@ -21,19 +21,19 @@ class LogSanitizerTest {
 
     @Test
     void sanitize_keepsTheVisibleTextAroundTheRemovedCharacters() {
-        assertThat(LogSanitizer.sanitize("Baja‮ del​ empleado\n", LogSanitizer.MAX_VALUE_LENGTH))
+        assertThat(LogSanitizer.sanitize("Baja\u202E del\u200B empleado\n", LogSanitizer.MAX_VALUE_LENGTH))
                 .isEqualTo("Baja del empleado");
     }
 
     @Test
     void sanitize_stillRemovesControlCharactersAndUnicodeLineBreaks() {
-        assertThat(LogSanitizer.sanitize("a\rb\u0007c\u0085d e f", LogSanitizer.MAX_VALUE_LENGTH))
+        assertThat(LogSanitizer.sanitize("a\rb\u0007c\u0085d\u2028e\u2029f", LogSanitizer.MAX_VALUE_LENGTH))
                 .isEqualTo("abcdef");
     }
 
     @Test
     void sanitize_appliesTheLimitAfterRemovingThem() {
-        String value = "​".repeat(10) + "x".repeat(5);
+        String value = "\u200B".repeat(10) + "x".repeat(5);
 
         assertThat(LogSanitizer.sanitize(value, 5)).isEqualTo("xxxxx");
     }
@@ -50,11 +50,11 @@ class LogSanitizerTest {
 
     @Test
     void quoteIfNeeded_removesThemBeforeDecidingOnQuotes() {
-        assertThat(LogSanitizer.quoteIfNeeded("id‮-1", LogSanitizer.MAX_VALUE_LENGTH)).isEqualTo("id-1");
+        assertThat(LogSanitizer.quoteIfNeeded("id\u202E-1", LogSanitizer.MAX_VALUE_LENGTH)).isEqualTo("id-1");
     }
 
     @Test
     void forbiddenLogChars_findsAFormatCharacter() {
-        assertThat(LogSanitizer.FORBIDDEN_LOG_CHARS.matcher("msg-1⁦").find()).isTrue();
+        assertThat(LogSanitizer.FORBIDDEN_LOG_CHARS.matcher("msg-1\u2066").find()).isTrue();
     }
 }

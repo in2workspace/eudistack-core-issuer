@@ -24,6 +24,21 @@ class RevocationAuditDetailsTest {
     }
 
     @Test
+    void reasonLength_onlyInvisibleFormatChars_isZero() {
+        assertThat(RevocationAuditDetails.reasonLength("\u200B\u202E\uFEFF")).isZero();
+    }
+
+    @Test
+    void toDetailsMap_reasonMadeOnlyOfInvisibleFormatChars_isLoggedAsNotProvided() {
+        Map<String, Object> details = RevocationAuditDetails.toDetailsMap(
+                "alice@example.com", "VATES-A15456585", "issuance-123", "\u200B\u202E", "success", null);
+
+        assertThat(details).doesNotContainKey("reason")
+                .containsEntry("reasonProvided", false)
+                .containsEntry("reasonLength", 0);
+    }
+
+    @Test
     void reasonLength_countsTheTrimmedReason() {
         assertThat(RevocationAuditDetails.reasonLength("  Baja del empleado  ")).isEqualTo(17);
     }
