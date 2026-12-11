@@ -54,7 +54,8 @@ SELECT COUNT(*) AS orphan_indexes
   LEFT JOIN :"schema".status_list sl ON sl.id = sli.status_list_id
  WHERE sl.id IS NULL;
 
-\echo '== Índices sin emisión migrada (no se podrán revocar desde EUDIStack): 0 si las emisiones ya están migradas'
+\echo '== Índices sin emisión migrada (no se podrán revocar desde EUDIStack): con las emisiones ya migradas, lo esperable es 0'
+\echo '   Si no es 0, hipótesis a comprobar: emisiones borradas en el origen que tenían índice (runbook, sección 4.6)'
 SELECT COUNT(*) AS indexes_without_issuance
   FROM :"schema".status_list_index sli
   LEFT JOIN :"schema".issuance i ON i.issuance_id = sli.issuance_id

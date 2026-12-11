@@ -8,7 +8,7 @@
 | **Sistema origen** | `issuer.credential_procedure` — IONOS Postgres · schema `issuer` · base `identity` |
 | **Sistema destino** | `dome_issuer.issuance` — EUDIStack / AWS RDS |
 | **Volumen PRD** | 1 224 registros |
-| **Revisión** | 1.5 · 2026-12-10 — exportación (4.1) con `\copy` en una sola línea y sesión de solo lectura · 1.4 · 2026-12-03 — tenant destino configurable (`TARGET_SCHEMA`, admite guion); el ETL rellena `last_changed_at` y `subject_search` y fuerza el reindexado de identificadores de búsqueda (issuer V20–V22) · 1.3 · 2026-10-16 — añadido rollback del paso 4 (`05_backfill_created_at_rollback.py`) · 1.2 · 2026-10-15 — una fecha posterior a `updated_at` deja de ser aviso y omite la fila (`SKIPPED_AFTER_UPDATED_AT`) · 1.1 · 2026-10-14 — añadido paso 4 (backfill de `created_at`) |
+| **Revisión** | 1.6 · 2026-12-11 — comprobación y vaciado del destino con `empty_target.sql` (prerrequisitos); `\cd` antes del `\copy` · 1.5 · 2026-12-10 — exportación (4.1) con `\copy` en una sola línea y sesión de solo lectura · 1.4 · 2026-12-03 — tenant destino configurable (`TARGET_SCHEMA`, admite guion); el ETL rellena `last_changed_at` y `subject_search` y fuerza el reindexado de identificadores de búsqueda (issuer V20–V22) · 1.3 · 2026-10-16 — añadido rollback del paso 4 (`05_backfill_created_at_rollback.py`) · 1.2 · 2026-10-15 — una fecha posterior a `updated_at` deja de ser aviso y omite la fila (`SKIPPED_AFTER_UPDATED_AT`) · 1.1 · 2026-10-14 — añadido paso 4 (backfill de `created_at`) |
 
 ---
 
@@ -46,6 +46,7 @@ issuer.credential_procedure  ──────►  [01] staging
 | `04_rollback.py` | Rollback controlado de la migración (opcional) |
 | `05_backfill_created_at.py` | Post-migración: rellena `created_at` vacío a partir de la fecha del JSON de la credencial |
 | `05_backfill_created_at_rollback.py` | Rollback del backfill: devuelve a `NULL` el `created_at` de las filas que rellenó (opcional) |
+| `empty_target.sql` | Antes de todo: cuenta lo que ya hay en el esquema del tenant destino (emisiones, listas de estado) y, con `-v confirm=yes`, lo vacía si son pruebas descartables |
 | `requirements.txt` | Dependencias Python (`psycopg2-binary`, `python-dotenv`) |
 | `.env` | Credenciales y rutas (no commitear) |
 | `.env.example` | Plantilla de `.env` |
@@ -60,6 +61,7 @@ Las listas de estado (`issuer.status_list` y `issuer.status_list_index`) se migr
 - [ ] Cliente `psql` disponible (para extraer el CSV de IONOS)
 - [ ] Acceso de red desde esta máquina a la BD destino (AWS RDS o Docker local)
 - [ ] Schema del tenant destino (`TARGET_SCHEMA`) ya existente en la BD destino, con Flyway del issuer aplicado hasta la versión actual (incluidas V20–V22)
+- [ ] El tenant destino no ha emitido nada: `psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v schema=<TARGET_SCHEMA> -f empty_target.sql` da todo 0. Si hay pruebas descartables, el mismo comando con `-v confirm=yes` las borra (también la credencial de administrador del tenant, que se vuelve a emitir después). Con emisiones previas, la reconciliación no cuadra
 - [ ] CSV extraído de IONOS y disponible localmente (ver paso 4.1)
 - [ ] Archivo `.env` configurado con las credenciales correctas (ver paso 4.2)
 - [ ] **PRD únicamente:** snapshot manual de RDS tomado antes de empezar (ver sección 10)
@@ -84,7 +86,7 @@ pip install -r requirements.txt
 
 Conectar con `psql` a la BD de IONOS (base `identity`, esquema `issuer`; en DOME, usuario `identity_issuer`) y exportar la tabla completa. El orden de columnas debe ser exactamente el del `\copy` siguiente.
 
-En `psql`, un comando con barra invertida (`\copy`, `\cd`…) termina al final de la línea y se come lo que venga detrás en ella: cada `\copy` va en **una sola línea** y se pega solo. Pegar los comandos de uno en uno:
+En `psql`, un comando con barra invertida (`\copy`, `\cd`…) termina al final de la línea y se come lo que venga detrás en ella: cada `\copy` va en **una sola línea** y se pega solo. `\copy` escribe en la carpeta de trabajo de `psql`, no en la de la shell desde la que se abrió: el `\cd` va antes (sin él, si `psql` está en `/`, falla con *Permission denied*). Pegar los comandos de uno en uno:
 
 ```sql
 SET default_transaction_read_only = on;

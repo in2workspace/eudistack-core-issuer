@@ -8,7 +8,7 @@
 | **Sistema origen** | IONOS Postgres · schema `issuer` · base `identity` |
 | **Sistema destino** | Esquema del Issuer del tenant en EUDIStack / AWS RDS |
 | **Volumen SBX** | 1 lista y 375 índices (primera ejecución, 2026-06-23) |
-| **Revisión** | 1.0 · 2026-12-03 — procedimiento ejecutado a mano en SBX, pasado a scripts SQL |
+| **Revisión** | 1.1 · 2026-12-11 — comprobación y vaciado del destino con `empty_target.sql`; índices sin emisión tras migrar las emisiones; *keepalives* en la conexión · 1.0 · 2026-12-03 — procedimiento ejecutado a mano en SBX, pasado a scripts SQL |
 
 ---
 
@@ -58,9 +58,12 @@ Los CSV y las copias de seguridad contienen datos de credenciales: están en `.g
 
 - [ ] Cliente `psql` 13 o superior (los scripts usan `\if` y variables de psql)
 - [ ] Acceso de lectura a la BD origen (túnel o port-forward al Postgres legacy) en `SOURCE_DATABASE_URL`
-- [ ] Acceso a la BD destino en `TARGET_DATABASE_URL` (por ejemplo `postgresql://USER@HOST:5432/eudistack?sslmode=require`; la contraseña, en `PGPASSWORD` o `.pgpass`, nunca en el historial)
+- [ ] Acceso a la BD destino en `TARGET_DATABASE_URL` (por ejemplo `postgresql://USER@HOST:5432/eudistack?sslmode=require&keepalives=1&keepalives_idle=30&keepalives_interval=10&keepalives_count=3`; la contraseña, en `PGPASSWORD` o `.pgpass`, nunca en el historial). Los *keepalives* evitan que el RDS corte la conexión mientras espera
 - [ ] Esquema del tenant creado y con Flyway aplicado (existen `status_list` y `status_list_index`)
-- [ ] El tenant no ha emitido nada todavía: sus tablas de lista de estado deben estar vacías (sección 7.1)
+- [ ] El tenant no ha emitido nada todavía: sus tablas de lista de estado deben estar vacías (sección 7.1). Se comprueba con `empty_target.sql`, en la carpeta `dome-migration/`:
+  ```bash
+  psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v schema=<schema> -f <ruta>/empty_target.sql
+  ```
 - [ ] **Probarlo primero en local** (Docker) con los CSV reales, antes de STG o PRD
 - [ ] **PRD únicamente:** snapshot manual de RDS antes de empezar
 
@@ -139,7 +142,7 @@ psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v schema=<schema> -f <ruta>/stat
 | Recuentos | staging = destino |
 | Filas que faltan / datos distintos | 0 |
 | Índices sin lista | 0 |
-| Índices sin emisión migrada | 0 si las emisiones ya están migradas (US05). Si no, el número de índices pendientes |
+| Índices sin emisión migrada | Si las emisiones aún no están migradas (US05), el número de índices pendientes: volver a ejecutar `04_reconcile.sql` después del ETL. Con las emisiones migradas, lo esperable es 0. Si no lo es, una hipótesis a comprobar es que en el origen se borraran emisiones que tenían índice: el índice se exporta y la emisión no. Para confirmarlo, buscar esos `issuance_id` como `procedure_id` en `issuer.credential_procedure` del origen. No impiden migrar, pero sus credenciales no se podrán revocar desde EUDIStack |
 | Secuencias | último valor ≥ `id` máximo |
 
 ### 4.7 Paso 6 — Prueba funcional
@@ -196,7 +199,7 @@ Si el destino tenía datos (sección 7.1), restaurar `status-list-target-backup.
 
 ### 7.1 El destino debe estar vacío
 
-La migración conserva los `id`. Si el tenant ya ha emitido alguna credencial en EUDIStack, ya tiene una lista con el `id` 1 que chocaría con la del origen, y `03_migrate.sql` aborta. Por eso, en un tenant nuevo, **la migración se hace antes de emitir nada en él** (incluidas credenciales técnicas, como la de máquina de un adaptador). Si las filas existentes son pruebas descartables, se puede vaciar con el `TRUNCATE` de la sección 5. Si no lo son, hay que decidir antes cómo renumerar, y no está cubierto por estos scripts.
+La migración conserva los `id`. Si el tenant ya ha emitido alguna credencial en EUDIStack, ya tiene una lista con el `id` 1 que chocaría con la del origen, y `03_migrate.sql` aborta. Por eso, en un tenant nuevo, **la migración se hace antes de emitir nada en él** (incluidas credenciales técnicas, como la de máquina de un adaptador). Si las filas existentes son pruebas descartables, se vacían con `empty_target.sql -v confirm=yes` (carpeta `dome-migration/`), que borra también las emisiones del tenant: la credencial de administrador del tenant y la de máquina del adaptador, si estaban emitidas, se vuelven a emitir después de migrar. Si no lo son, hay que decidir antes cómo renumerar, y no está cubierto por estos scripts.
 
 ### 7.2 La URL de la lista cambia de ruta
 
