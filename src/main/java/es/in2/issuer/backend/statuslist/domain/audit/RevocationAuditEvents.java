@@ -44,6 +44,9 @@ public final class RevocationAuditEvents {
             Pattern.compile("(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]*\\.[A-Za-z0-9_-]*");
     private static final String REDACTED = "[redacted]";
 
+    /** Unicode format characters (category Cf): invisible, they make the reason read differently from what it holds. */
+    private static final Pattern INVISIBLE_FORMAT_CHARACTERS = Pattern.compile("\\p{Cf}");
+
     private RevocationAuditEvents() {
     }
 
@@ -70,7 +73,10 @@ public final class RevocationAuditEvents {
         if (reason == null) {
             return REASON_NOT_PROVIDED;
         }
-        String withoutControlCharacters = JWT_SHAPED.matcher(reason.replaceAll("\\p{Cntrl}", " ")).replaceAll(REDACTED).strip();
+        // Format characters (zero-width, bidirectional controls...) go first: left in place, one inside a token
+        // would hide it from JWT_SHAPED. They are removed, not replaced, so the text around them stays whole.
+        String visible = INVISIBLE_FORMAT_CHARACTERS.matcher(reason).replaceAll("");
+        String withoutControlCharacters = JWT_SHAPED.matcher(visible.replaceAll("\\p{Cntrl}", " ")).replaceAll(REDACTED).strip();
         if (withoutControlCharacters.isEmpty()) {
             return REASON_NOT_PROVIDED;
         }

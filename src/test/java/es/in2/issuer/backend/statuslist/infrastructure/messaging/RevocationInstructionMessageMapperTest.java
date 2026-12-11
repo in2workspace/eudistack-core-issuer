@@ -105,6 +105,16 @@ class RevocationInstructionMessageMapperTest {
     }
 
     @Test
+    void toDomain_messageIdContainsInvisibleFormatCharacters_throwsInvalidRevocationInstructionException() {
+        // A bidirectional override would make the messageId read differently in a log line.
+        RevocationInstructionMessage wire = new RevocationInstructionMessage(
+                null, "msg-1\u202E", "cgcom", ISSUANCE_ID, null, null);
+
+        assertThatThrownBy(() -> mapper.toDomain(wire, null, RECEIVED_AT))
+                .isInstanceOf(InvalidRevocationInstructionException.class);
+    }
+
+    @Test
     void toDomain_amqpFallbackMessageIdExceedsMaxLength_throwsInvalidRevocationInstructionException() {
         String tooLong = "m".repeat(201);
         RevocationInstructionMessage wire = new RevocationInstructionMessage(
