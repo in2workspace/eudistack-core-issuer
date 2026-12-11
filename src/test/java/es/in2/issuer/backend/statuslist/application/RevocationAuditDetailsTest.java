@@ -9,44 +9,44 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RevocationAuditDetailsTest {
 
     @Test
-    void sanitizeReason_null_mapsToNotProvided() {
-        assertThat(RevocationAuditDetails.sanitizeReason(null))
-                .isEqualTo(RevocationAuditDetails.REASON_NOT_PROVIDED);
+    void reasonLength_null_isZero() {
+        assertThat(RevocationAuditDetails.reasonLength(null)).isZero();
     }
 
     @Test
-    void sanitizeReason_blank_mapsToNotProvided() {
-        assertThat(RevocationAuditDetails.sanitizeReason("   "))
-                .isEqualTo(RevocationAuditDetails.REASON_NOT_PROVIDED);
+    void reasonLength_blank_isZero() {
+        assertThat(RevocationAuditDetails.reasonLength("   ")).isZero();
     }
 
     @Test
-    void sanitizeReason_trimsWhitespace() {
-        assertThat(RevocationAuditDetails.sanitizeReason("  Baja del empleado  "))
-                .isEqualTo("Baja del empleado");
+    void reasonLength_onlyControlChars_isZero() {
+        assertThat(RevocationAuditDetails.reasonLength("\u0007\n\r\u0085")).isZero();
     }
 
     @Test
-    void sanitizeReason_exceeds280Chars_truncatedTo280() {
-        String longReason = "x".repeat(300);
-
-        String sanitized = RevocationAuditDetails.sanitizeReason(longReason);
-
-        assertThat(sanitized).hasSize(RevocationAuditDetails.MAX_REASON_LENGTH);
+    void reasonLength_countsTheTrimmedReason() {
+        assertThat(RevocationAuditDetails.reasonLength("  Baja del empleado  ")).isEqualTo(17);
     }
 
     @Test
-    void sanitizeReason_within280Chars_notTruncated() {
-        String reason = "x".repeat(280);
-
-        assertThat(RevocationAuditDetails.sanitizeReason(reason)).hasSize(280);
+    void reasonLength_doesNotCountControlChars() {
+        assertThat(RevocationAuditDetails.reasonLength("Baja\u0007 del\n empleado")).isEqualTo(17);
     }
 
     @Test
-    void sanitizeReason_stripsControlChars() {
-        String reason = "Baja" + "" + " del empleado";
+    void reasonLength_countsCodePoints_notUtf16Units() {
+        assertThat(RevocationAuditDetails.reasonLength("Baja \uD83D\uDE00")).isEqualTo(6);
+    }
 
-        assertThat(RevocationAuditDetails.sanitizeReason(reason)).isEqualTo("Baja del empleado");
+    @Test
+    void reasonLength_within280_isTheFullLength() {
+        assertThat(RevocationAuditDetails.reasonLength("x".repeat(280))).isEqualTo(280);
+    }
+
+    @Test
+    void reasonLength_over280_isCappedAt280() {
+        assertThat(RevocationAuditDetails.reasonLength("x".repeat(500)))
+                .isEqualTo(RevocationAuditDetails.MAX_REASON_LENGTH);
     }
 
     @Test
@@ -176,7 +176,22 @@ class RevocationAuditDetailsTest {
                 .containsEntry("resourceId", "issuance-123")
                 .containsEntry("action", "REVOKE")
                 .containsEntry("outcome", "success")
-                .containsEntry("reason", "Baja laboral");
+                .containsEntry("reasonProvided", true)
+                .containsEntry("reasonLength", 12);
+    }
+
+    @Test
+    void toDetailsMap_neverCarriesTheTextOfTheReason() {
+        String reason = "Baja de Juan P\u00e9rez G\u00f3mez, DNI 12345678Z";
+
+        Map<String, Object> details = RevocationAuditDetails.toDetailsMap(
+                "alice@example.com", "VATES-A15456585", "issuance-123", reason, "attempted", null);
+
+        assertThat(details).doesNotContainKey("reason")
+                .containsEntry("reasonProvided", true)
+                .containsEntry("reasonLength", 39);
+        assertThat(details.values()).allSatisfy(value -> assertThat(String.valueOf(value))
+                .doesNotContain("Juan", "12345678Z"));
     }
 
     @Test
@@ -185,7 +200,9 @@ class RevocationAuditDetailsTest {
                 "alice@example.com", "VATES-A15456585", "issuance-123", null, "failure", "invalid_status");
 
         assertThat(details).containsEntry("errorType", "invalid_status");
-        assertThat(details).containsEntry("reason", RevocationAuditDetails.REASON_NOT_PROVIDED);
+        assertThat(details).doesNotContainKey("reason")
+                .containsEntry("reasonProvided", false)
+                .containsEntry("reasonLength", 0);
     }
 
     @Test
