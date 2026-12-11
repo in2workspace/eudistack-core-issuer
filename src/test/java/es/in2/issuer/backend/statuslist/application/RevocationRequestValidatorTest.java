@@ -31,7 +31,7 @@ class RevocationRequestValidatorTest {
 
     @ParameterizedTest
     @NullSource
-    @ValueSource(strings = {"", "   ", "\n\t", "\u0001\u0002"})
+    @ValueSource(strings = {"", "   ", "\n\t", "\u0001\u0002", "\u200B", "\u200B\u202E\uFEFF"})
     void validate_requiresAReasonWithContent(String reason) {
         assertThat(RevocationRequestValidator.validate(ID, reason))
                 .containsExactly(new RevocationRequestViolation("reason", "is required"));

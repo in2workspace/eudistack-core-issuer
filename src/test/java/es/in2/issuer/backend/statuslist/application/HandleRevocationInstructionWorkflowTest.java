@@ -57,6 +57,9 @@ class HandleRevocationInstructionWorkflowTest {
         workflow = new HandleRevocationInstructionWorkflow(inbox, publicBaseUrlResolver, revocationWorkflow, auditService);
     }
 
+    /** A free-text reason an operator might fill with personal data. */
+    private static final String PERSONAL_REASON = "Baja de Juan Perez, DNI 12345678Z";
+
     private RevocationInstruction instruction(String reason) {
         return new RevocationInstruction(MESSAGE_ID, "sandbox", ISSUANCE_ID, reason, Instant.now());
     }
@@ -127,11 +130,11 @@ class HandleRevocationInstructionWorkflowTest {
     void handleRevocationInstruction_invalidStatus_isSkippedWithAuditAndAck() {
         when(inbox.claim(MESSAGE_ID, ISSUANCE_ID)).thenReturn(Mono.just(CLAIMED));
         when(publicBaseUrlResolver.resolve(ISSUANCE_ID)).thenReturn(Mono.just(BASE_URL));
-        when(revocationWorkflow.revokeSystem(PROCESS_ID, ISSUANCE_ID, "reason", ACTOR, BASE_URL, TENANT_SOURCE_MESSAGE))
+        when(revocationWorkflow.revokeSystem(PROCESS_ID, ISSUANCE_ID, PERSONAL_REASON, ACTOR, BASE_URL, TENANT_SOURCE_MESSAGE))
                 .thenReturn(Mono.error(new InvalidStatusException("Invalid status: REVOKED")));
         when(inbox.markSkipped(MESSAGE_ID)).thenReturn(Mono.empty());
 
-        StepVerifier.create(workflow.handleRevocationInstruction(PROCESS_ID, instruction("reason"), FROM_MESSAGE))
+        StepVerifier.create(workflow.handleRevocationInstruction(PROCESS_ID, instruction(PERSONAL_REASON), FROM_MESSAGE))
                 .verifyComplete();
 
         verify(inbox).markSkipped(MESSAGE_ID);
@@ -142,6 +145,7 @@ class HandleRevocationInstructionWorkflowTest {
         verify(auditService).auditSuccess(eq("credential.revoke.skipped"), eq(ACTOR), eq("credential"),
                 eq(ISSUANCE_ID), details.capture());
         assertThat(details.getValue()).containsEntry("outcome", "noop");
+        assertReasonLoggedOnlyAsPresence(details.getValue());
     }
 
     // ---------------------------------------------------------------- ES-03 conflict of state
@@ -253,7 +257,7 @@ class HandleRevocationInstructionWorkflowTest {
     void handleRevocationInstruction_mismatch_rejectsBeforeClaimingWithAuditTrail() {
         TenantBindingResolution.Mismatch mismatch = new TenantBindingResolution.Mismatch("cgcom", "prh");
 
-        StepVerifier.create(workflow.handleRevocationInstruction(PROCESS_ID, instruction("reason"), mismatch))
+        StepVerifier.create(workflow.handleRevocationInstruction(PROCESS_ID, instruction(PERSONAL_REASON), mismatch))
                 .expectError(TenantBindingMismatchException.class)
                 .verify();
 
@@ -266,6 +270,24 @@ class HandleRevocationInstructionWorkflowTest {
         assertThat(details.getValue())
                 .containsEntry("errorType", "tenant_binding_mismatch")
                 .containsEntry("declaredTenant", "cgcom");
+        assertReasonLoggedOnlyAsPresence(details.getValue());
+    }
+
+    @Test
+    void handleRevocationInstruction_mismatchWithoutReason_logsThatNoneCame() {
+        TenantBindingResolution.Mismatch mismatch = new TenantBindingResolution.Mismatch("cgcom", "prh");
+
+        StepVerifier.create(workflow.handleRevocationInstruction(PROCESS_ID, instruction(null), mismatch))
+                .expectError(TenantBindingMismatchException.class)
+                .verify();
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> details = ArgumentCaptor.forClass(Map.class);
+        verify(auditService).auditFailure(eq("credential.revoke.failed"), eq(ACTOR),
+                eq("tenant_binding_mismatch"), details.capture());
+        assertThat(details.getValue()).doesNotContainKey("reason")
+                .containsEntry("reasonProvided", false)
+                .containsEntry("reasonLength", 0);
     }
 
     @Test
@@ -306,5 +328,14 @@ class HandleRevocationInstructionWorkflowTest {
                 .verify();
 
         verifyNoInteractions(inbox);
+    }
+
+    /** SEC-23: the AUDIT log says whether a reason came and how long it was, never what it says. */
+    private static void assertReasonLoggedOnlyAsPresence(Map<String, Object> details) {
+        assertThat(details).doesNotContainKey("reason")
+                .containsEntry("reasonProvided", true)
+                .containsEntry("reasonLength", PERSONAL_REASON.length());
+        assertThat(details.values()).allSatisfy(value -> assertThat(String.valueOf(value))
+                .doesNotContain("Juan", "12345678Z"));
     }
 }
