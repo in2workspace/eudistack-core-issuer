@@ -4,3 +4,4 @@ reports/
 .venv/
 *.csv
 __pycache__/
+*-backup.sql

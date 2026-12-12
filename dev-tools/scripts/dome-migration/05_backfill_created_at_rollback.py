@@ -21,7 +21,7 @@ Usage:
     python 05_backfill_created_at_rollback.py --report reports/<real-run>.csv --dry-run
     python 05_backfill_created_at_rollback.py --report reports/<real-run>.csv
     python 05_backfill_created_at_rollback.py --report reports/<real-run>.csv --yes
-    python 05_backfill_created_at_rollback.py --report reports/<real-run>.csv --schema other_tenant_schema
+    python 05_backfill_created_at_rollback.py --report reports/<real-run>.csv --schema dome-dev2_issuer
 """
 
 import argparse
@@ -47,9 +47,9 @@ STATE_CHANGED      = "CHANGED"       # holds another value → left untouched
 STATE_ALREADY_NULL = "ALREADY_NULL"  # already NULL → nothing to do
 STATE_NOT_FOUND    = "NOT_FOUND"     # issuance_id no longer exists
 
-_SCHEMA_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
+_SCHEMA_RE = re.compile(r"^[a-z][a-z0-9_-]{0,62}$")  # tenant slugs may carry hyphens
 # Report name written by 05: backfill_created_at_<schema>_<YYYYMMDD>_<HHMMSS>[_dry-run].csv
-_REPORT_RE = re.compile(r"^backfill_created_at_(?P<schema>[a-z_][a-z0-9_]*)_\d{8}_\d{6}(?P<dry>_dry-run)?\.csv$")
+_REPORT_RE = re.compile(r"^backfill_created_at_(?P<schema>[a-z][a-z0-9_-]*)_\d{8}_\d{6}(?P<dry>_dry-run)?\.csv$")
 
 # ── Report ────────────────────────────────────────────────────────────────────
 
@@ -218,6 +218,9 @@ def main() -> None:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
 
+    from dotenv import load_dotenv
+
+    load_dotenv()
     parser = argparse.ArgumentParser(
         description="Revert the created_at backfill (05) using the report of its real run."
     )
@@ -228,8 +231,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--schema",
-        default=DEFAULT_SCHEMA,
-        help=f"Tenant schema that holds the issuance table (default: {DEFAULT_SCHEMA}).",
+        default=os.environ.get("TARGET_SCHEMA", DEFAULT_SCHEMA),
+        help=f"Tenant schema that holds the issuance table (default: TARGET_SCHEMA, else {DEFAULT_SCHEMA}).",
     )
     parser.add_argument(
         "--dry-run",

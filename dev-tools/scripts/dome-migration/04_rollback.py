@@ -2,8 +2,8 @@
 """
 04_rollback.py — Rollback de la migración ETL.
 
-Lee los source_record_id de dome_issuer.migration_audit (los IDs exactos que
-se insertaron en dome_issuer.issuance) y los elimina. Opera dentro de una
+Lee los source_record_id de <TARGET_SCHEMA>.migration_audit (los IDs exactos que
+se insertaron en <TARGET_SCHEMA>.issuance) y los elimina. Opera dentro de una
 única transacción: si algo falla, no se borra nada.
 
 Uso:
@@ -55,13 +55,14 @@ TRUNCATE_STAGING_SQL = f"TRUNCATE TABLE {config.STAGING_TABLE}"
 
 
 def verify_schema(conn: "psycopg2.connection") -> None:
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT 1 FROM information_schema.schemata WHERE schema_name = 'dome_issuer'"
+    """Abort with a clear message if the target tenant schema is missing."""
+    if not config.verify_schema(conn):
+        log.error(
+            "Schema %r does not exist in the target database. "
+            "Create the tenant (Flyway applied) before executing this script.",
+            config.TARGET_SCHEMA,
         )
-        if cur.fetchone() is None:
-            log.error("Schema 'dome_issuer' no existe en la BD destino.")
-            sys.exit(2)
+        sys.exit(2)
 
 
 def collect_counts(conn: "psycopg2.connection") -> tuple[int, int]:
@@ -183,7 +184,7 @@ def main() -> None:
     parser.add_argument(
         "--staging",
         action="store_true",
-        help="Vacía también dome_issuer.issuance_staging además de issuance y migration_audit.",
+        help="Vacía también <TARGET_SCHEMA>.issuance_staging además de issuance y migration_audit.",
     )
     args = parser.parse_args()
 

@@ -4,11 +4,11 @@
 
 | Campo | Valor |
 |---|---|
-| **Tenant** | DOME |
+| **Tenant** | DOME (`dome_issuer`). Otro tenant con `TARGET_SCHEMA` (DOME DEV2: `dome-dev2_issuer`), sección 4.2 |
 | **Sistema origen** | `issuer.credential_procedure` — IONOS Postgres · schema `issuer` · base `identity` |
 | **Sistema destino** | `dome_issuer.issuance` — EUDIStack / AWS RDS |
 | **Volumen PRD** | 1 224 registros |
-| **Revisión** | 1.3 · 2026-10-16 — añadido rollback del paso 4 (`05_backfill_created_at_rollback.py`) · 1.2 · 2026-10-15 — una fecha posterior a `updated_at` deja de ser aviso y omite la fila (`SKIPPED_AFTER_UPDATED_AT`) · 1.1 · 2026-10-14 — añadido paso 4 (backfill de `created_at`) |
+| **Revisión** | 1.5 · 2026-12-10 — exportación (4.1) con `\copy` en una sola línea y sesión de solo lectura · 1.4 · 2026-12-03 — tenant destino configurable (`TARGET_SCHEMA`, admite guion); el ETL rellena `last_changed_at` y `subject_search` y fuerza el reindexado de identificadores de búsqueda (issuer V20–V22) · 1.3 · 2026-10-16 — añadido rollback del paso 4 (`05_backfill_created_at_rollback.py`) · 1.2 · 2026-10-15 — una fecha posterior a `updated_at` deja de ser aviso y omite la fila (`SKIPPED_AFTER_UPDATED_AT`) · 1.1 · 2026-10-14 — añadido paso 4 (backfill de `created_at`) |
 
 ---
 
@@ -39,6 +39,7 @@ issuer.credential_procedure  ──────►  [01] staging
 |---|---|
 | `config.py` | Lee toda la configuración desde variables de entorno / `.env` |
 | `status_mapping.py` | Mapeo canónico `credential_status` origen → destino |
+| `subject_search.py` | Forma de búsqueda del `subject` (copia de `SubjectSearch.normalize` del issuer) |
 | `01_load_staging.py` | Carga CSV a `dome_issuer.issuance_staging` |
 | `02_etl_migrate.py` | ETL: transforma y mueve staging → issuance + auditoría |
 | `03_reconcile.py` | Reconciliación: conteos, hashes, informe Markdown |
@@ -49,6 +50,8 @@ issuer.credential_procedure  ──────►  [01] staging
 | `.env` | Credenciales y rutas (no commitear) |
 | `.env.example` | Plantilla de `.env` |
 
+Las listas de estado (`issuer.status_list` y `issuer.status_list_index`) se migran aparte, con los scripts SQL de [`status-list/`](status-list/): ver [`runbook_migration_status_list.md`](runbook_migration_status_list.md).
+
 ---
 
 ## 3. Prerrequisitos
@@ -56,7 +59,7 @@ issuer.credential_procedure  ──────►  [01] staging
 - [ ] Python 3.11 o superior instalado
 - [ ] Cliente `psql` disponible (para extraer el CSV de IONOS)
 - [ ] Acceso de red desde esta máquina a la BD destino (AWS RDS o Docker local)
-- [ ] Schema `dome_issuer` ya existente en la BD destino (Flyway debe haber corrido)
+- [ ] Schema del tenant destino (`TARGET_SCHEMA`) ya existente en la BD destino, con Flyway del issuer aplicado hasta la versión actual (incluidas V20–V22)
 - [ ] CSV extraído de IONOS y disponible localmente (ver paso 4.1)
 - [ ] Archivo `.env` configurado con las credenciales correctas (ver paso 4.2)
 - [ ] **PRD únicamente:** snapshot manual de RDS tomado antes de empezar (ver sección 10)
@@ -79,40 +82,30 @@ pip install -r requirements.txt
 
 ### 4.1 Extraer CSV de IONOS
 
-Conectar a la BD de IONOS (base `identity`) y exportar la tabla completa. El orden de columnas debe ser exactamente este:
+Conectar con `psql` a la BD de IONOS (base `identity`, esquema `issuer`; en DOME, usuario `identity_issuer`) y exportar la tabla completa. El orden de columnas debe ser exactamente el del `\copy` siguiente.
+
+En `psql`, un comando con barra invertida (`\copy`, `\cd`…) termina al final de la línea y se come lo que venga detrás en ella: cada `\copy` va en **una sola línea** y se pega solo. Pegar los comandos de uno en uno:
 
 ```sql
--- Ejecutar dentro de psql conectado a la base 'identity' en IONOS
-\COPY (
-  SELECT
-    procedure_id,
-    credential_id,
-    credential_format,
-    credential_decoded,
-    credential_encoded,
-    credential_status,
-    organization_identifier,
-    subject,
-    valid_until,
-    credential_type,
-    operation_mode,
-    signature_mode,
-    email,
-    created_at,
-    created_by,
-    updated_at,
-    updated_by,
-    notification_id
-  FROM issuer.credential_procedure
-  ORDER BY procedure_id
-) TO '/tmp/credential_procedure_YYYYMMDD.csv' WITH CSV HEADER;
+SET default_transaction_read_only = on;
+```
+```sql
+\cd <carpeta donde dejar el CSV>
+```
+```sql
+\copy (SELECT procedure_id, credential_id, credential_format, credential_decoded, credential_encoded, credential_status, organization_identifier, subject, valid_until, credential_type, operation_mode, signature_mode, email, created_at, created_by, updated_at, updated_by, notification_id FROM issuer.credential_procedure ORDER BY procedure_id) TO 'credential_procedure.csv' WITH CSV HEADER
+```
+```sql
+SELECT credential_status, count(*) FROM issuer.credential_procedure GROUP BY 1 ORDER BY 1;
 ```
 
-O desde la shell (sustituyendo las credenciales reales):
+El `SET` deja la sesión en solo lectura (evita escribir en el origen por error). `COPY <n>` debe coincidir con la suma del recuento por estado. En la misma sesión se pueden exportar las listas de estado (`status-list/00_export_source.sql`, runbook de listas §4.1) y los reintentos (`procedure-retry/00_export_source.sql` del adaptador) con `\i <ruta del script>`.
+
+O desde la shell, sin sesión interactiva:
 
 ```bash
-psql -h <IONOS_HOST> -U <IONOS_USER> -d identity \
-  -c "\COPY (SELECT procedure_id, credential_id, credential_format, credential_decoded, credential_encoded, credential_status, organization_identifier, subject, valid_until, credential_type, operation_mode, signature_mode, email, created_at, created_by, updated_at, updated_by, notification_id FROM issuer.credential_procedure ORDER BY procedure_id) TO '/tmp/credential_procedure.csv' WITH CSV HEADER;"
+psql "host=<IONOS_HOST> port=5432 dbname=identity user=<IONOS_USER> sslmode=require" \
+  -c "\copy (SELECT procedure_id, credential_id, credential_format, credential_decoded, credential_encoded, credential_status, organization_identifier, subject, valid_until, credential_type, operation_mode, signature_mode, email, created_at, created_by, updated_at, updated_by, notification_id FROM issuer.credential_procedure ORDER BY procedure_id) TO 'credential_procedure.csv' WITH CSV HEADER"
 ```
 
 Transferir el CSV resultante a la máquina donde se ejecutarán estos scripts.
@@ -138,6 +131,10 @@ DB_NAME=<nombre-base-de-datos>
 DB_USER=<usuario>
 DB_PASSWORD=<contraseña>
 DB_SSLMODE=disable          # Docker local: disable | AWS RDS (STG/PRD): require
+
+# Esquema del Issuer del tenant destino: <slug>_issuer. Por defecto dome_issuer.
+# Con guion se escribe tal cual, sin comillas: los scripts lo citan.
+TARGET_SCHEMA=dome-dev2_issuer
 
 CSV_INPUT_PATH=/ruta/al/credential_procedure.csv
 REPORT_OUTPUT_DIR=./reports/
@@ -199,6 +196,15 @@ python 02_etl_migrate.py
 ```
 
 Re-ejecutar es seguro — `ON CONFLICT DO NOTHING` se aplica tanto en `issuance` como en `migration_audit`.
+
+Columnas que el issuer actual añade y que el ETL escribe (las filas insertadas por el script no pasan por la aplicación):
+
+| Columna | Valor | Por qué |
+|---|---|---|
+| `last_changed_at` (V21) | `COALESCE(updated_at, created_at, now())` | El mismo backfill que hizo V21. La API de consulta ordena y pagina por ella |
+| `subject_search` (V22) | `subject` normalizado con `subject_search.py` | Sin ella, la búsqueda por nombre no encuentra las credenciales migradas |
+
+Al terminar una ejecución real, el script vacía `search_identifier_index_state` del tenant (V20). El proceso en segundo plano del issuer (cada 5 min) vuelve a calcular entonces las huellas de los identificadores de búsqueda de todos los procesos, incluidos los migrados. Sin este paso, las entradas del catálogo que ya estaban indexadas antes de la carga no indexarían nunca las filas migradas. Comprobar tras unos minutos que la tabla vuelve a tener filas y que `issuance_search_identifier` tiene huellas de las credenciales migradas.
 
 ---
 
@@ -290,13 +296,16 @@ Referencia SBX (2026-10-14): 107 filas con aviso de 1.156 — 89 LabelCredential
 
 - **Idempotente:** solo lee filas con `created_at IS NULL` y el `UPDATE` vuelve a comprobarlo, así que nunca sobrescribe un valor existente.
 - **Sin PII en logs ni en el informe:** solo se registran `issuance_id`, resultado, fuente y fecha asignada.
-- `--schema <schema>` permite ejecutarlo sobre otro schema de tenant (por defecto `dome_issuer`).
+- `--schema <schema>` permite ejecutarlo sobre otro schema de tenant (por defecto `TARGET_SCHEMA`, y si no está definido `dome_issuer`).
+- No toca `last_changed_at`: una fila que llegó sin `created_at` ni `updated_at` conserva como `last_changed_at` el momento de la migración.
 - **Ejecutarlo con el issuer sin tráfico** (por ejemplo, dentro de la ventana de cutover): el script no incrementa `version`, así que una escritura concurrente del issuer sobre la misma fila podría volver a dejar `created_at` a `NULL`.
 - **Guardar el CSV de la ejecución real** (el que no lleva `_dry-run`) fuera de la máquina si hace falta: es la única entrada del rollback de este paso (sección 10). `reports/` está en `.gitignore`, así que solo existe en el equipo que ejecutó el backfill.
 
 ---
 
 ## 5. Validación post-migración
+
+> Las consultas usan `dome_issuer`: sustituirlo por el esquema del tenant (con guion, entre comillas dobles: `"dome-dev2_issuer"`).
 
 Ejecutar estas consultas en la BD destino para verificar el estado:
 

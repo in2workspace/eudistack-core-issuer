@@ -2,9 +2,18 @@
 """
 02_etl_migrate.py — Step 2 of 3.
 
-Reads dome_issuer.issuance_staging in deterministic chunks, applies column
-mapping and status remapping, inserts into dome_issuer.issuance, and writes
-a per-row audit record to dome_issuer.migration_audit.
+Reads <TARGET_SCHEMA>.issuance_staging in deterministic chunks, applies column
+mapping and status remapping, inserts into <TARGET_SCHEMA>.issuance, and writes
+a per-row audit record to <TARGET_SCHEMA>.migration_audit.
+
+Columns the current issuer schema adds after the SBX migration are written too:
+  - last_changed_at (V21): COALESCE(updated_at, created_at, now()), the same
+    backfill V21 applied to the rows that existed then.
+  - subject_search (V22): SubjectSearch.normalize(subject), see subject_search.py.
+After a real run the search identifier index state of the tenant is cleared
+(V20), so the issuer's background job fingerprints the migrated processes on
+its next run (every 5 min). Without it, catalog entries indexed before the load
+would never index them and the search by identifier would miss them.
 
 Idempotent: re-runs skip rows already present in both target tables.
 
@@ -26,6 +35,7 @@ import psycopg2.extras
 
 import config
 from status_mapping import UnmappedStatusError, map_status
+from subject_search import normalize as normalize_subject
 
 logging.basicConfig(
     level=logging.INFO,
@@ -36,8 +46,8 @@ log = logging.getLogger(__name__)
 
 # ── DDL ───────────────────────────────────────────────────────────────────────
 
-CREATE_AUDIT_DDL = """
-CREATE TABLE IF NOT EXISTS dome_issuer.migration_audit (
+CREATE_AUDIT_DDL = f"""
+CREATE TABLE IF NOT EXISTS {config.AUDIT_TABLE} (
     id               uuid         PRIMARY KEY DEFAULT gen_random_uuid(),
     source_record_id uuid         NOT NULL UNIQUE,
     target_record_id uuid,
@@ -49,8 +59,8 @@ CREATE TABLE IF NOT EXISTS dome_issuer.migration_audit (
 );
 """
 
-INSERT_TARGET_SQL = """
-INSERT INTO dome_issuer.issuance (
+INSERT_TARGET_SQL = f"""
+INSERT INTO {config.TARGET_TABLE} (
     issuance_id,
     credential_id,
     credential_format,
@@ -69,7 +79,9 @@ INSERT INTO dome_issuer.issuance (
     valid_from,
     delivery,
     credential_offer_refresh_token,
-    delivery_attempted_at
+    delivery_attempted_at,
+    last_changed_at,
+    subject_search
 ) VALUES (
     %(issuance_id)s,
     %(credential_id)s,
@@ -89,13 +101,15 @@ INSERT INTO dome_issuer.issuance (
     NULL,
     'email',
     NULL,
-    NULL
+    NULL,
+    COALESCE(%(updated_at)s::timestamptz, %(created_at)s::timestamptz, now()),
+    %(subject_search)s
 )
 ON CONFLICT (issuance_id) DO NOTHING;
 """
 
-INSERT_AUDIT_SQL = """
-INSERT INTO dome_issuer.migration_audit (
+INSERT_AUDIT_SQL = f"""
+INSERT INTO {config.AUDIT_TABLE} (
     source_record_id,
     target_record_id,
     source_hash,
@@ -131,16 +145,14 @@ HASH_FIELDS = [
 
 
 def verify_schema(conn: "psycopg2.connection") -> None:
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT 1 FROM information_schema.schemata WHERE schema_name = 'dome_issuer'"
+    """Abort with a clear message if the target tenant schema is missing."""
+    if not config.verify_schema(conn):
+        log.error(
+            "Schema %r does not exist in the target database. "
+            "Create the tenant (Flyway applied) before executing this script.",
+            config.TARGET_SCHEMA,
         )
-        if cur.fetchone() is None:
-            log.error(
-                "Schema 'dome_issuer' does not exist in the target database.\n"
-                "Run the corresponding Flyway migration before executing this script."
-            )
-            sys.exit(2)
+        sys.exit(2)
 
 
 def _serialize(v: object) -> object:
@@ -217,6 +229,7 @@ def transform(row: dict) -> tuple[dict, str, str]:
         "credential_status":             mapped_status,
         "organization_identifier":       row.get("organization_identifier"),
         "subject":                       row.get("subject"),
+        "subject_search":                normalize_subject(row.get("subject")),
         "credential_type":               row.get("credential_type"),
         "valid_until":                   row.get("valid_until"),
         "email":                         row.get("email"),
@@ -225,7 +238,8 @@ def transform(row: dict) -> tuple[dict, str, str]:
         "updated_at":                    row.get("updated_at"),
         "updated_by":                    row.get("updated_by"),
         # valid_from, delivery, credential_offer_refresh_token, delivery_attempted_at
-        # are set directly in INSERT_TARGET_SQL (NULL / 'email' / NULL / NULL)
+        # are set directly in INSERT_TARGET_SQL (NULL / 'email' / NULL / NULL);
+        # last_changed_at is derived there from updated_at / created_at.
     }
 
     return target_record, source_hash, target_hash
@@ -352,6 +366,17 @@ def run(dry_run: bool) -> int:
                     total_errors   += errors
         finally:
             read_conn.close()
+
+        if not dry_run:
+            with conn.cursor() as cur:
+                cur.execute(f"DELETE FROM {config.INDEX_STATE_TABLE}")
+                cleared = cur.rowcount
+            conn.commit()
+            log.info(
+                "Search identifier index state cleared (%d entries): the issuer "
+                "reindexes the tenant on its next background run.",
+                cleared,
+            )
 
     except Exception:
         conn.rollback()

@@ -3,7 +3,7 @@
 01_load_staging.py — Step 1 of 3.
 
 Reads the manually-extracted CSV from IONOS and loads it verbatim into
-dome_issuer.issuance_staging.  Idempotent: re-runs skip already-loaded rows.
+<TARGET_SCHEMA>.issuance_staging.  Idempotent: re-runs skip already-loaded rows.
 
 Usage:
     python 01_load_staging.py --csv /path/to/credential_procedure.csv
@@ -51,8 +51,8 @@ CSV_COLUMNS = [
 
 # ── DDL ───────────────────────────────────────────────────────────────────────
 
-CREATE_STAGING_DDL = """
-CREATE TABLE IF NOT EXISTS dome_issuer.issuance_staging (
+CREATE_STAGING_DDL = f"""
+CREATE TABLE IF NOT EXISTS {config.STAGING_TABLE} (
     procedure_id            uuid                        NOT NULL,
     credential_id           uuid,
     credential_format       character varying(20),
@@ -76,8 +76,8 @@ CREATE TABLE IF NOT EXISTS dome_issuer.issuance_staging (
 );
 """
 
-INSERT_STAGING_SQL = """
-INSERT INTO dome_issuer.issuance_staging (
+INSERT_STAGING_SQL = f"""
+INSERT INTO {config.STAGING_TABLE} (
     procedure_id, credential_id, credential_format,
     credential_decoded, credential_encoded, credential_status,
     organization_identifier, subject, valid_until, credential_type,
@@ -97,18 +97,14 @@ ON CONFLICT (procedure_id) DO NOTHING;
 
 
 def verify_schema(conn: "psycopg2.connection") -> None:
-    """Abort with a clear message if dome_issuer schema is missing."""
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT 1 FROM information_schema.schemata WHERE schema_name = 'dome_issuer'"
+    """Abort with a clear message if the target tenant schema is missing."""
+    if not config.verify_schema(conn):
+        log.error(
+            "Schema %r does not exist in the target database. "
+            "Create the tenant (Flyway applied) before executing this script.",
+            config.TARGET_SCHEMA,
         )
-        if cur.fetchone() is None:
-            log.error(
-                "Schema 'dome_issuer' does not exist in the target database.\n"
-                "Run the corresponding Flyway migration (e.g. V2__create_dome_issuer_schema.sql) "
-                "on the target DB before executing this script."
-            )
-            sys.exit(2)
+        sys.exit(2)
 
 
 def parse_csv(path: str) -> list[dict]:
@@ -194,7 +190,7 @@ def run(csv_path: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Load source CSV into dome_issuer.issuance_staging (step 1/3)."
+        description="Load source CSV into <TARGET_SCHEMA>.issuance_staging (step 1/3)."
     )
     parser.add_argument(
         "--csv",
