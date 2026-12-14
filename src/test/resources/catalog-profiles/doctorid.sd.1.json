@@ -21,12 +21,12 @@
   "credential_metadata": {
     "display": [
       {
-        "name": "Doctor ID",
+        "name": "DoctorID",
         "locale": "en",
         "description": "Verifiable Credential for licensed medical doctors"
       },
       {
-        "name": "Identificación Médica",
+        "name": "DoctorID",
         "locale": "es",
         "description": "Credencial Verificable para médicos colegiados"
       }
@@ -34,10 +34,10 @@
     "claims": [
       { "path": ["givenName"],                      "display": [{ "name": "Given Name", "locale": "en" }, { "name": "Nombre", "locale": "es" }] },
       { "path": ["familyName"],                     "display": [{ "name": "Family Name", "locale": "en" }, { "name": "Apellidos", "locale": "es" }] },
-      { "path": ["personal_administrative_number"], "display": [{ "name": "Registration Number", "locale": "en" }, { "name": "Número de Colegiado", "locale": "es" }] },
-      { "path": ["medical_board"],                  "display": [{ "name": "Medical Board", "locale": "en" }, { "name": "Colegio de Médicos", "locale": "es" }] },
+      { "path": ["personal_administrative_number"], "display": [{ "name": "Registration Number", "locale": "en" }, { "name": "Número de colegiado", "locale": "es" }] },
+      { "path": ["medical_board"],                  "display": [{ "name": "Medical Board", "locale": "en" }, { "name": "Colegio de médicos", "locale": "es" }] },
       { "path": ["medical_speciality"],             "display": [{ "name": "Medical Speciality", "locale": "en" }, { "name": "Especialidad", "locale": "es" }] },
-      { "path": ["legally_entitled"],               "display": [{ "name": "Legally Entitled to Practise", "locale": "en" }, { "name": "Habilitado para Ejercer", "locale": "es" }] }
+      { "path": ["legally_entitled"],               "display": [{ "name": "Legally Entitled to Practise", "locale": "en" }, { "name": "Habilitado para ejercer", "locale": "es" }] }
     ]
   },
   "validity_days": 36500,
