@@ -577,6 +577,42 @@ public class RevocationWorkflow {
     }
 
     /** Only a revocation caused by a wallet notification has an origin in the catalogue besides a request. */
+    /**
+     * A wallet said it will not keep an attestation it already received (credential_deleted) or could not
+     * decide in time (credential_failure): the process is still a draft, but the attestation was signed and
+     * delivered with its position in the list. The position is marked and the process withdrawn together, so
+     * no valid attestation stays out in the world that nobody uses (EUD-4 prd §3.4, AC-11; UX CGCOM, punto 6).
+     * The state model has no draft to revoked transition, so the process ends Withdrawn, as EUD-302 proposes for
+     * a draft whose attestation was already signed. A draft without a position (never delivered) is only
+     * withdrawn.
+     *
+     * @return {@code true} when the list was marked, {@code false} when there was no position to mark
+     */
+    public Mono<Boolean> withdrawDeliveredDraft(String processId, String issuanceId, String publicIssuerBaseUrl) {
+        requireNonNullParam(processId, "processId");
+        requireNonNullParam(issuanceId, "issuanceId");
+        requireNonNullParam(publicIssuerBaseUrl, "publicIssuerBaseUrl");
+        return issuanceService.getIssuanceById(issuanceId)
+                .switchIfEmpty(Mono.error(new IssuanceNotFoundException("No issuance found for the given id")))
+                .flatMap(issuance -> {
+                    if (issuance.getCredentialStatus() != CredentialStatusEnum.DRAFT) {
+                        return Mono.error(new NotRevocableException(
+                                "Attestation not withdrawable in status " + issuance.getCredentialStatus()));
+                    }
+                    Mono<Void> withdrawAndTrace = Mono.defer(() -> issuanceService.withdrawIssuance(issuanceId))
+                            .then(Mono.defer(() -> stageApplied(Optional.of(Origin.WALLET_NOTIFICATION), issuanceId,
+                                    null, issuance)));
+                    return statusListProvider.revoke(issuanceId, null, publicIssuerBaseUrl, withdrawAndTrace)
+                            .thenReturn(true)
+                            .onErrorResume(StatusListIndexNotFoundException.class,
+                                    e -> issuanceService.withdrawIssuance(issuanceId).thenReturn(false));
+                })
+                .doOnSuccess(marked -> log.info(
+                        "processId={} action=withdrawDeliveredDraft status=completed issuanceId={} listMarked={}",
+                        processId, RevocationAuditDetails.quoteIfNeeded(issuanceId,
+                                RevocationAuditDetails.MAX_LOG_VALUE_LENGTH), marked));
+    }
+
     private static Optional<Origin> auditOriginOf(String actor) {
         return ACTOR_OID4VCI_NOTIFICATION.equals(actor) ? Optional.of(Origin.WALLET_NOTIFICATION) : Optional.empty();
     }

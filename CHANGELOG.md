@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (hotfix/cgcom-ux-improvements, pending client approval)
+
+- **`credential_deleted` marks the list (UX review CGCOM, point 6)**: when a wallet rejects an attestation it already received, the process is withdrawn and the attestation's position in the status list is marked in the same transaction (`RevocationWorkflow.withdrawDeliveredDraft`), with a `Revocation` audit event of origin `WalletNotification`. Before, the process was withdrawn first and the revocation, which only accepts `VALID`, failed silently: the list was never marked (EUD-4 prd §3.4, AC-11; EUD-329 tech-debt). A draft never delivered (no list position) is only withdrawn. If the list or the withdrawal fails, nothing changes and no `WalletNotificationReceived` is staged. `credential_failure` (no decision in time) is unchanged: the process stays a draft so the holder can get a new offer.
+
 ### Changed (EUD-390, version 3.18.0)
 
 - **EUD-390 — The Issuer compiles without the private audit starter** (DT-002 AD-12). Gradle builds in two modes, chosen by `enableAudit`: it turns on by itself with GitHub Packages credentials (`GITHUB_TOKEN` or `gpr.token`) and is forced with `-PenableAudit=true|false`. Forced on without credentials, the build fails with a message instead of falling back to the public mode.

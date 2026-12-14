@@ -479,6 +479,51 @@ class RevocationWorkflowTest {
     }
 
     @Test
+    void withdrawDeliveredDraft_marksTheListAndWithdrawsTogether() {
+        // UX CGCOM, punto 6: a draft whose attestation was delivered and then rejected in the wallet
+        mockProcedure.setCredentialStatus(CredentialStatusEnum.DRAFT);
+        when(issuanceService.getIssuanceById(ISSUANCE_ID)).thenReturn(Mono.just(mockProcedure));
+        when(statusListProvider.revoke(eq(ISSUANCE_ID), isNull(), eq("https://issuer.example.com"), any()))
+                .thenAnswer(inv -> inv.getArgument(3));
+        when(issuanceService.withdrawIssuance(ISSUANCE_ID)).thenReturn(Mono.empty());
+
+        StepVerifier.create(revocationWorkflow.withdrawDeliveredDraft(PROCESS_ID, ISSUANCE_ID, "https://issuer.example.com"))
+                .expectNext(true)
+                .verifyComplete();
+
+        verify(issuanceService).withdrawIssuance(ISSUANCE_ID);
+        verify(issuanceService, never()).updateIssuanceStatusToRevoked(any());
+        assertEquals(1, auditTrail.all().size());
+    }
+
+    @Test
+    void withdrawDeliveredDraft_withoutAListPosition_onlyWithdraws() {
+        mockProcedure.setCredentialStatus(CredentialStatusEnum.DRAFT);
+        when(issuanceService.getIssuanceById(ISSUANCE_ID)).thenReturn(Mono.just(mockProcedure));
+        when(statusListProvider.revoke(eq(ISSUANCE_ID), isNull(), eq("https://issuer.example.com"), any()))
+                .thenReturn(Mono.error(new StatusListIndexNotFoundException(ISSUANCE_ID)));
+        when(issuanceService.withdrawIssuance(ISSUANCE_ID)).thenReturn(Mono.empty());
+
+        StepVerifier.create(revocationWorkflow.withdrawDeliveredDraft(PROCESS_ID, ISSUANCE_ID, "https://issuer.example.com"))
+                .expectNext(false)
+                .verifyComplete();
+
+        verify(issuanceService).withdrawIssuance(ISSUANCE_ID);
+    }
+
+    @Test
+    void withdrawDeliveredDraft_notADraft_isRefused() {
+        mockProcedure.setCredentialStatus(CredentialStatusEnum.VALID);
+        when(issuanceService.getIssuanceById(ISSUANCE_ID)).thenReturn(Mono.just(mockProcedure));
+
+        StepVerifier.create(revocationWorkflow.withdrawDeliveredDraft(PROCESS_ID, ISSUANCE_ID, "https://issuer.example.com"))
+                .expectError(NotRevocableException.class)
+                .verify();
+
+        verifyNoInteractions(statusListProvider);
+    }
+
+    @Test
     void revokeSystem_WithNullActor_ShouldThrowException() {
         assertThrows(
                 NullPointerException.class,
