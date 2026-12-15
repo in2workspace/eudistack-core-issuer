@@ -323,9 +323,8 @@ public class RevocationWorkflow {
     }
 
     /**
-     * The actor comes from the access token, which the security chain verified, and never from the
-     * principal: the principal is read from an {@code X-ID-Token} whose signature nobody checks, so
-     * whoever sends one could name anybody (AC-10). The email of the mandatee of a W3C attestation
+     * The actor comes from the access token, which the security chain verified (AC-10). The email of
+     * the mandatee of a W3C attestation
      * goes first, then the mandatee of an SD-JWT attestation, by email or by the DID of a system.
      */
     private Mono<Requester> resolveRequester(String bearerToken, String token) {

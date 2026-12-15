@@ -33,8 +33,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Authenticates JWT access tokens (and optional ID tokens) coming through
- * the {@link AuthenticationWebFilter} pipeline.
+ * Authenticates JWT access tokens coming through the
+ * {@link AuthenticationWebFilter} pipeline.
  *
  * <p>Validation of the {@code iss} claim is <b>strictly</b> an exact match
  * against URLs derived from the live {@link ServerWebExchange} via
@@ -58,19 +58,13 @@ public class CustomAuthenticationManager implements ReactiveAuthenticationManage
     public Mono<Authentication> authenticate(Authentication authentication) {
         log.debug("CustomAuthenticationManager - authenticate - start");
         final String accessToken = String.valueOf(authentication.getCredentials());
-        final String maybeIdToken;
-        final ServerWebExchange exchange;
-        if (authentication instanceof DualTokenAuthentication dta) {
-            maybeIdToken = dta.getIdToken();
-            exchange = dta.getRequestExchange();
-        } else {
-            maybeIdToken = null;
-            exchange = null;
-        }
+        final ServerWebExchange exchange = authentication instanceof DualTokenAuthentication dta
+                ? dta.getRequestExchange()
+                : null;
 
         return extractIssuer(accessToken)
                 .flatMap(issuer -> verifyTokenByIssuer(issuer, accessToken, exchange))
-                .flatMap(accessJwt -> getPrincipalName(accessJwt, maybeIdToken)
+                .flatMap(accessJwt -> getPrincipalName(accessJwt)
                         .map(principalName -> (Authentication) new JwtAuthenticationToken(
                                 accessJwt,
                                 Collections.emptyList(),
@@ -90,35 +84,9 @@ public class CustomAuthenticationManager implements ReactiveAuthenticationManage
                 });
     }
 
-    // Returns the preferred principal: ID Token first; falls back to Access Token.
-    private Mono<String> getPrincipalName(Jwt accessJwt, @Nullable String idToken) {
-        log.debug("getPrincipalName - start");
-        return getPrincipalFromIdToken(idToken)
-                .switchIfEmpty(getPrincipalFromAccessToken(accessJwt))
+    private Mono<String> getPrincipalName(Jwt accessJwt) {
+        return Mono.fromSupplier(() -> jwtService.resolvePrincipal(accessJwt))
                 .doOnSuccess(p -> log.info("getPrincipalName - end with principal: {}", p));
-    }
-
-    private Mono<String> getPrincipalFromIdToken(@Nullable String idToken) {
-        if (idToken == null) {
-            log.debug("No ID Token provided");
-            return Mono.empty();
-        }
-        log.debug("Resolving principal from ID Token");
-        return parseJwt(idToken)
-                .map(validIdJwt -> {
-                    String principal = jwtService.resolvePrincipal(validIdJwt);
-                    return (principal == null || principal.isBlank()) ? null : principal;
-                })
-                .flatMap(Mono::justOrEmpty)
-                .onErrorResume(ex -> {
-                    log.warn("ID Token invalid or unreadable. Falling back to Access Token. Reason: {}", ex.getMessage());
-                    return Mono.empty();
-                });
-    }
-
-    private Mono<String> getPrincipalFromAccessToken(Jwt accessJwt) {
-        log.debug("Resolving principal from Access Token");
-        return Mono.fromSupplier(() -> jwtService.resolvePrincipal(accessJwt));
     }
 
     private Mono<String> extractIssuer(String token) {

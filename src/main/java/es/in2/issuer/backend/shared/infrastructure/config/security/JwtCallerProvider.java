@@ -57,8 +57,7 @@ public class JwtCallerProvider implements CallerProvider {
 
     /**
      * Read from the claims of the {@link JwtAuthenticationToken}, which {@code CustomAuthenticationManager}
-     * builds from the verified access token, and never from {@code Authentication#getName()}, which comes
-     * from the unverified {@code X-ID-Token} when the request carries one. The mandatee is looked up where
+     * builds from the verified access token. The mandatee is looked up where
      * each token shape puts it: W3C ({@code vc.credentialSubject.mandate.mandatee}), SD-JWT
      * ({@code vc.mandate.mandatee}) and the flat claim of the verifier ({@code mandatee}).
      */

@@ -13,10 +13,8 @@ import java.util.Optional;
 /**
  * Who an access token says its caller is, for the actor of an audit event (AC-10).
  *
- * <p>It reads only the access token, which the security chain verified, and never the authentication
- * principal: the principal comes first from an {@code X-ID-Token} whose signature nobody checks, so whoever
- * sent one could name anybody as the actor. The order is the one the revocation trace uses: the email of the
- * mandatee, then the mandatee's own id (the DID of a system), then {@code client_id}, {@code sub},
+ * <p>It reads only the access token, which the security chain verified. The order is the one the revocation
+ * trace uses: the email of the mandatee, then the mandatee's own id (the DID of a system), then {@code client_id}, {@code sub},
  * {@code azp} and {@code jti}. {@code sub} comes late because a system's is the IP address its attestation
  * declares, which does not identify it.
  */

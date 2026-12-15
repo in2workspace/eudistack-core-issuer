@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security (EUD-403, version 3.18.1)
+
+- **EUD-403 — The Issuer ignores the `X-ID-Token` header and takes the user of the request only from the verified access token.** The header was decoded without checking its signature, issuer or expiry, so a request with a valid access token could name somebody else in `created_by`, `updated_by` and the `auth.success` event. `DualTokenServerAuthenticationConverter` no longer reads it, `DualTokenAuthentication` carries only the access token and the request exchange, and `CustomAuthenticationManager` resolves the principal with `JWTService#resolvePrincipal` on the verified access token. A request that still sends the header (the DOME adapter does) is not rejected: the header is simply ignored. Closes the debt «Restos de X-Id-Token» of the issuance API design (EUD-254 design 1.0, §10). The `aud` check of the access token is out of scope.
+
 ### Fixed (EUD-405, version 3.18.1)
 
 - **EUD-405 — The revocation reason no longer reaches the application log** (security convention SEC-23). The revocation lines of the `AUDIT` log (`credential.revoke.attempted`, `credential.revoked`, `credential.revoke.failed`, and `credential.revoke.skipped` and `credential.revoke.failed` of the revocation instructions of the queue) carried the free-text reason in `reason`, where a name or a document number typed by the operator stayed in clear in the console and in OpenObserve. They now carry `reasonProvided` (`true`/`false`) and `reasonLength` (code points of the sanitized reason, at most 280; `0` without one). The full reason stays only in the `Revocation` event of the encrypted audit trail (EUD-247 AD-6), with no change of shape. Logs already written are not purged: they expire with each environment's retention.

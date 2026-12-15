@@ -150,9 +150,7 @@ public class CatalogEntryChangeAuditor {
     }
 
     /**
-     * The person behind the request, as its verified access token names it ({@link CallerProvider#currentPerson}),
-     * never the principal name: that one comes from the {@code X-ID-Token} when the request carries one, and the
-     * issuer does not verify its signature, so it could name somebody else (B1 of the EUD-323 review).
+     * The person behind the request, as its verified access token names it ({@link CallerProvider#currentPerson}).
      */
     private Mono<String> resolveActor() {
         return callerProvider.currentPerson()

@@ -556,8 +556,8 @@ class RevocationWorkflowTest {
     }
 
     /**
-     * The principal comes from an X-ID-Token whose signature nobody checks: one naming somebody else
-     * must not change the actor, which only the verified access token names (AC-10).
+     * A principal naming somebody else must not change the actor, which only the verified access token
+     * names (AC-10).
      */
     @SuppressWarnings("unchecked")
     @Test

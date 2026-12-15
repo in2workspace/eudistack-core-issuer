@@ -275,7 +275,7 @@ class JwtCallerProviderTest {
         personOf(jwt, "anonymous").expectNext("jane@example.org").verifyComplete();
     }
 
-    /** The principal name may come from an unverified X-ID-Token: it is never what names the person. */
+    /** The principal name is never what names the person. */
     @Test
     void JwtCallerProvider_currentPerson_ignoresThePrincipalName() {
         Jwt jwt = accessToken(Map.of("sub", "x", "mandatee", Map.of("email", "jane@example.org")));

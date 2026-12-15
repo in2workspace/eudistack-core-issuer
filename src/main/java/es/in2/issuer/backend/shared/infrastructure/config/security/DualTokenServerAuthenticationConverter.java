@@ -7,8 +7,7 @@ import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 /**
- * Extracts {@code Authorization} (Bearer/DPoP) and optional {@code X-ID-Token}
- * headers, and hands the {@link ServerWebExchange} through to the
+ * Extracts the {@code Authorization} (Bearer/DPoP) header and hands the {@link ServerWebExchange} through to the
  * authentication manager for URL-aware validation.
  *
  * <p>The exchange is the only reliable channel to propagate request data
@@ -17,8 +16,6 @@ import reactor.core.publisher.Mono;
  */
 @Slf4j
 public final class DualTokenServerAuthenticationConverter implements ServerAuthenticationConverter {
-
-    private static final String ID_TOKEN_HEADER = "X-ID-Token";
 
     @Override
     public Mono<org.springframework.security.core.Authentication> convert(ServerWebExchange exchange) {
@@ -39,10 +36,6 @@ public final class DualTokenServerAuthenticationConverter implements ServerAuthe
         } else {
             return Mono.empty();
         }
-        String idToken = request.getHeaders().getFirst(ID_TOKEN_HEADER);
-        return Mono.just(new DualTokenAuthentication(
-                accessToken,
-                (idToken == null || idToken.isBlank()) ? null : idToken,
-                exchange));
+        return Mono.just(new DualTokenAuthentication(accessToken, exchange));
     }
 }

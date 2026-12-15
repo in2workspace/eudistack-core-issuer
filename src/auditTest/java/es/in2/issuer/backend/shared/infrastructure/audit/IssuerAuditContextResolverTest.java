@@ -94,7 +94,7 @@ class IssuerAuditContextResolverTest {
 
     @Test
     void resolve_forgedPrincipal_isIgnoredAndTheActorIsTheMandateeOfTheAccessToken() {
-        // Arrange: the principal comes from an X-ID-Token nobody verified and names somebody else
+        // Arrange: the principal names somebody else
         Map<String, Object> claims = Map.of("sub", "user-1");
         Authentication forged = authentication(claims, "ceo@victim.example");
         when(jwtService.extractMandateeEmail(claims)).thenReturn(Optional.of("real@example.com"));
