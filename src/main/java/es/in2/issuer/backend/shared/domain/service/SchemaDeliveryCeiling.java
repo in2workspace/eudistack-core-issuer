@@ -14,14 +14,13 @@ import java.util.Set;
  * The set of delivery modes a credential type's <em>schema</em> allows -- the ceiling that no tenant
  * configuration may exceed (ADR-110, EUD-168 AD-1).
  *
- * <p>Direct delivery has no wallet and therefore no OID4VCI proof-of-possession, so a type that
- * requires holder binding cannot genuinely be bound through it. Eligibility for {@code direct} is
- * consequently a property of the schema, not a tenant preference: before this, a tenant could enable
- * {@code direct} for a bound type and the contradiction only surfaced at issuance.
+ * <p>Every known type allows the three modes, bound to a holder or not (EUD-254 design 1.1, AD-9).
+ * Holder binding no longer narrows the ceiling: with {@code direct} the holder key travels in the
+ * request, and step 12 of the issuance checks it ({@code IssuanceWorkflowImpl}); with {@code email}
+ * or {@code ui} the key comes from the wallet's proof of possession (AD-8).
  *
  * <p>The distinction that matters is <em>ceiling</em> versus <em>default</em>. Tenant configuration
- * narrows what the schema permits; it never widens it. A stored configuration that predates this rule
- * and still lists {@code direct} for a bound type is intersected away rather than honoured.
+ * narrows what the schema permits; it never widens it. An unconfigured entry defaults to the ceiling.
  *
  * <p>Deliberately free of I/O: it reads the profile registry and nothing else, so it can be called
  * from the issuance path without adding a round trip, and tested without mocks beyond the registry.
@@ -35,7 +34,7 @@ public class SchemaDeliveryCeiling {
     /**
      * The modes this credential type's schema permits.
      *
-     * <p>Bound types resolve to the wallet modes only; unbound types to every mode.
+     * <p>Every mode, whether the type is bound to a holder or not (AD-9).
      *
      * @throws IllegalStateException if the type is unknown -- callers on the issuance path validate
      *         the {@code credential_configuration_id} earlier, so reaching here with an unknown one is
@@ -48,9 +47,7 @@ public class SchemaDeliveryCeiling {
                     "Unknown credential_configuration_id reached the delivery ceiling: "
                             + credentialConfigurationId);
         }
-        return profile.requiresHolderBinding()
-                ? EnumSet.of(DeliveryMode.EMAIL, DeliveryMode.UI)
-                : EnumSet.allOf(DeliveryMode.class);
+        return EnumSet.allOf(DeliveryMode.class);
     }
 
     /**
@@ -62,8 +59,7 @@ public class SchemaDeliveryCeiling {
         for (DeliveryMode mode : requestedModes) {
             if (!ceiling.contains(mode)) {
                 throw new DeliveryModeNotEligibleException(String.format(
-                        "Delivery mode '%s' is not eligible for credential type '%s': its schema requires "
-                                + "cryptographic holder binding. Eligible modes: %s",
+                        "Delivery mode '%s' is not eligible for credential type '%s'. Eligible modes: %s",
                         mode.value, credentialConfigurationId, DeliveryMode.toCanonicalCsv(ceiling)));
             }
         }

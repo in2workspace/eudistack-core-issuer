@@ -1,6 +1,5 @@
 package es.in2.issuer.backend.shared.domain.service;
 
-import es.in2.issuer.backend.shared.domain.exception.DeliveryModeNotEligibleException;
 import es.in2.issuer.backend.shared.domain.model.dto.credential.profile.CredentialProfile;
 import es.in2.issuer.backend.shared.domain.model.enums.DeliveryMode;
 import es.in2.issuer.backend.shared.domain.spi.CredentialProfileCatalog;
@@ -53,13 +52,13 @@ class SchemaDeliveryCeilingTest {
     @Nested
     class ResolveEligibleModes {
 
+        /** EUD-254 design 1.1, AD-9: holder binding no longer narrows the ceiling; step 12 checks the key. */
         @Test
-        void resolveEligibleModes_boundType_excludesDirect() {
+        void resolveEligibleModes_boundType_allowsEveryModeIncludingDirect() {
             when(credentialProfileCatalog.getByConfigurationId(BOUND)).thenReturn(bound(BOUND));
 
             assertThat(ceiling.resolveEligibleModes(BOUND))
-                    .containsExactlyInAnyOrder(DeliveryMode.EMAIL, DeliveryMode.UI)
-                    .doesNotContain(DeliveryMode.DIRECT);
+                    .isEqualTo(EnumSet.allOf(DeliveryMode.class));
         }
 
         @Test
@@ -111,25 +110,11 @@ class SchemaDeliveryCeilingTest {
         }
 
         @Test
-        void validateWithinCeiling_directOnBoundType_rejectsNamingModeTypeAndWhatRemains() {
+        void validateWithinCeiling_directOnBoundType_passes() {
             when(credentialProfileCatalog.getByConfigurationId(BOUND)).thenReturn(bound(BOUND));
-            Set<DeliveryMode> direct = EnumSet.of(DeliveryMode.DIRECT);
 
-            assertThatThrownBy(() -> ceiling.validateWithinCeiling(BOUND, direct))
-                    .isInstanceOf(DeliveryModeNotEligibleException.class)
-                    .hasMessageContaining("direct")
-                    .hasMessageContaining(BOUND)
-                    // A message that says only what is forbidden leaves the caller guessing (ES-03).
-                    .hasMessageContaining("email,ui");
-        }
-
-        @Test
-        void validateWithinCeiling_hybridContainingDirectOnBoundType_rejectsTheWholeRequest() {
-            when(credentialProfileCatalog.getByConfigurationId(BOUND)).thenReturn(bound(BOUND));
-            Set<DeliveryMode> hybrid = EnumSet.of(DeliveryMode.DIRECT, DeliveryMode.EMAIL);
-
-            assertThatThrownBy(() -> ceiling.validateWithinCeiling(BOUND, hybrid))
-                    .isInstanceOf(DeliveryModeNotEligibleException.class);
+            assertThatCode(() -> ceiling.validateWithinCeiling(BOUND, EnumSet.of(DeliveryMode.DIRECT)))
+                    .doesNotThrowAnyException();
         }
 
         @Test

@@ -156,9 +156,12 @@ class CredentialCatalogHttpAuthorizationIT extends PostgresIntegrationBase {
                 .expectBody().jsonPath("$.enabled").isEqualTo(false);
     }
 
-    /** D8: above the schema ceiling is a 400 BAD_REQUEST now, not the 409 delivery_mode_not_eligible. */
+    /**
+     * EUD-406 (EUD-254 AD-9): the schema ceiling is the three modes for any type, so direct on a bound
+     * type is configurable; whether an issuance of it carries a holder key is decided at issuance (step 12).
+     */
     @Test
-    void tenantAdmin_putsADeliveryModeAboveTheSchemaCeiling_returns400BadRequest() {
+    void tenantAdmin_putsDirectForABoundType_returns200() {
         String token = mintAdminAccessToken(TENANT_A, TENANT_A);
 
         webTestClient()
@@ -169,11 +172,7 @@ class CredentialCatalogHttpAuthorizationIT extends PostgresIntegrationBase {
                 .bodyValue("{\"enabledConfigurationIds\":[\"" + CONFIG_ID + "\"],"
                         + "\"deliveryModesByConfigurationId\":{\"" + CONFIG_ID + "\":[\"direct\"]}}")
                 .exchange()
-                .expectStatus().isBadRequest()
-                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
-                .expectBody()
-                .jsonPath("$.type").isEqualTo("BAD_REQUEST")
-                .jsonPath("$.violations[0].field").isEqualTo("deliveryModesByConfigurationId");
+                .expectStatus().isOk();
     }
 
     @Test

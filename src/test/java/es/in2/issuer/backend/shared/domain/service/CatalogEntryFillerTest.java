@@ -41,7 +41,8 @@ class CatalogEntryFillerTest {
         assertThat(filled.validity()).isEqualTo(new CatalogEntry.Validity(36500, false, null));
         assertThat(filled.subject()).isEqualTo(new CatalogEntry.Subject(
                 List.of(ClaimPath.of("givenName"), ClaimPath.of("familyName")), " "));
-        assertThat(filled.deliveryModes()).containsExactlyInAnyOrder(DeliveryMode.EMAIL, DeliveryMode.UI);
+        // EUD-406 (EUD-254 AD-9): the ceiling of a bound type is the three modes as well.
+        assertThat(filled.deliveryModes()).containsExactlyInAnyOrder(DeliveryMode.values());
         assertThat(filled.searchIdentifiers()).isEmpty();
     }
 

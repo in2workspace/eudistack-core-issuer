@@ -24,6 +24,7 @@ import es.in2.issuer.backend.shared.domain.service.IssuanceQueryService;
 import es.in2.issuer.backend.shared.domain.service.IssuanceService;
 import es.in2.issuer.backend.shared.domain.service.SearchIdentifierIndexer;
 import es.in2.issuer.backend.shared.domain.service.TenantCredentialProfileService;
+import es.in2.issuer.backend.shared.domain.model.enums.DeliveryMode;
 import es.in2.issuer.backend.issuance.domain.service.TenantOrganizationService;
 import es.in2.issuer.backend.shared.domain.service.PayloadSchemaValidator;
 import es.in2.issuer.backend.shared.domain.service.SchemaDeliveryCeiling;
@@ -53,8 +54,9 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * End-to-end rejection tests for the schema delivery ceiling (ADR-110, EUD-168), against the real
- * HTTP endpoint ({@code POST /api/v1/issuances}) with the real business rule chain.
+ * End-to-end rejection tests for the delivery mode and the holder key of a bound type (EUD-254 design
+ * 1.1, step 12 and AD-9), against the real HTTP endpoint ({@code POST /api/v1/issuances}) with the real
+ * business rule chain.
  *
  * <p>Unlike {@code IssuanceControllerTest}, {@code IssuanceWorkflow} is not mocked here: the whole
  * point is exercising {@link SchemaDeliveryCeiling} and {@link CredentialProfileRegistry} for real,
@@ -73,7 +75,7 @@ class DirectDeliveryCeilingTest {
 
     // The one real profile fixture on the test classpath (src/test/resources/credentials/profiles):
     // learcredential.employee.w3c.4, which declares proof_types_supported and is therefore bound
-    // (requiresHolderBinding() == true) -- exactly the shape the ceiling must reject "direct" for.
+    // (requiresHolderBinding() == true): "direct" passes the ceiling and needs a holder_key (AD-9).
     private static final String BOUND_CONFIG_ID = "learcredential.employee.w3c.4";
 
     private static final ObjectMapper OBJECT_MAPPER = JsonMapper.builder()
@@ -106,9 +108,10 @@ class DirectDeliveryCeilingTest {
         credentialSignerWorkflow = mock(CredentialSignerWorkflow.class);
         statusListWorkflow = mock(StatusListWorkflow.class);
         genericCredentialBuilder = mock(GenericCredentialBuilder.class);
-        // Rejection happens at the schema-ceiling fast-path, before performIssuanceFlow ever calls
-        // the resolver (AD-5), so this collaborator is never exercised by these tests either.
+        // The tenant leaves the type unconfigured: every mode the ceiling allows, as in production.
         DeliveryEligibilityResolver deliveryEligibilityResolver = mock(DeliveryEligibilityResolver.class);
+        when(deliveryEligibilityResolver.resolveEligibleModes(any()))
+                .thenReturn(Mono.just(java.util.EnumSet.allOf(DeliveryMode.class)));
         AuditService auditService = mock(AuditService.class);
         CredentialIssuedLogger credentialIssuedLogger = mock(CredentialIssuedLogger.class);
         IssuanceMetrics issuanceMetrics = mock(IssuanceMetrics.class);
@@ -119,6 +122,8 @@ class DirectDeliveryCeilingTest {
         // The type is enabled in the tenant: the rejection under test is the ceiling's, which comes after.
         TenantCredentialProfileService tenantCredentialProfileService = mock(TenantCredentialProfileService.class);
         when(tenantCredentialProfileService.isProfileAllowed(any())).thenReturn(Mono.just(true));
+        // No catalog entry filled yet: the type file decides the validity, as for a row the backfill missed.
+        when(tenantCredentialProfileService.findEnabledEntry(any())).thenReturn(Mono.empty());
 
         // The two gates the ceiling check runs after: both must clear for the request to reach
         // SchemaDeliveryCeiling at all. Real objects have nothing to say here -- they are the
@@ -180,13 +185,12 @@ class DirectDeliveryCeilingTest {
     }
 
     /**
-     * AC-03: a request for a bound credential type outside the schema ceiling ("direct" for a type
-     * whose schema declares {@code proof_types_supported}) never reaches signing, status list
-     * reservation, persistence or the Wallet offer trigger -- {@link SchemaDeliveryCeiling} rejects it
-     * before {@code IssuanceWorkflowImpl#executeIssuanceForModes} runs at all.
+     * EUD-406 AC-05 (prd AC-19): "direct" on a bound type passes the ceiling (AD-9) but needs a
+     * holder_key. Without one it is a 400 {@code invalid_holder_key} that never reaches signing, status
+     * list reservation, persistence or the Wallet offer trigger.
      */
     @Test
-    void createIssuance_DirectDeliveryOutsideCeiling_NeverReachesSigningStatusListPersistenceOrWallet()
+    void createIssuance_DirectDeliveryOfBoundTypeWithoutHolderKey_Returns400AndCreatesNothing()
             throws JsonProcessingException {
         IssuanceRequest request = buildIssuanceRequest(BOUND_CONFIG_ID, "direct");
 
@@ -196,7 +200,10 @@ class DirectDeliveryCeilingTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(OBJECT_MAPPER.writeValueAsString(request))
                 .exchange()
-                .expectStatus().isEqualTo(409);
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.type").isEqualTo("invalid_holder_key")
+                .jsonPath("$.status").isEqualTo(400);
 
         verifyNoInteractions(credentialSignerWorkflow);
         verifyNoInteractions(statusListWorkflow);
@@ -207,14 +214,20 @@ class DirectDeliveryCeilingTest {
     }
 
     /**
-     * ES-03: the rejection is a 409 with an actionable real response body -- naming the rejected mode,
-     * the credential type and the modes that remain available -- produced by the real exception
-     * mapping ({@link IssuanceExceptionHandler} + real {@code ErrorResponseFactory}), not a stub.
+     * EUD-406 AC-03 (prd AC-22): with "ui" the attestation is bound to the key the wallet proves, so a
+     * holder_key is a 400 {@code invalid_holder_key} that says why, and nothing is created.
      */
     @Test
-    void createIssuance_DirectDeliveryOutsideCeiling_Returns409WithActionableRealBody()
+    void createIssuance_UiDeliveryWithHolderKey_Returns400NamingTheModeAndCreatesNothing()
             throws JsonProcessingException {
-        IssuanceRequest request = buildIssuanceRequest(BOUND_CONFIG_ID, "direct");
+        IssuanceRequest request = IssuanceRequest.builder()
+                .credentialConfigurationId(BOUND_CONFIG_ID)
+                .payload(OBJECT_MAPPER.createObjectNode().put("key", "value"))
+                .delivery("ui")
+                .email("test@example.com")
+                .holderKey(OBJECT_MAPPER.createObjectNode()
+                        .put("kty", "EC").put("crv", "P-256").put("x", "x").put("y", "y"))
+                .build();
 
         webTestClient.post()
                 .uri(ISSUANCES_PATH)
@@ -222,16 +235,17 @@ class DirectDeliveryCeilingTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(OBJECT_MAPPER.writeValueAsString(request))
                 .exchange()
-                .expectStatus().isEqualTo(409)
+                .expectStatus().isBadRequest()
                 .expectBody()
-                .jsonPath("$.type").isEqualTo("delivery_mode_not_eligible")
-                .jsonPath("$.status").isEqualTo(409)
-                .jsonPath("$.detail").value(org.hamcrest.Matchers.allOf(
-                        org.hamcrest.Matchers.containsString("'direct'"),
-                        org.hamcrest.Matchers.containsString(BOUND_CONFIG_ID),
-                        org.hamcrest.Matchers.containsString("email"),
-                        org.hamcrest.Matchers.containsString("ui")))
-                .jsonPath("$.instance").isNotEmpty();
+                .jsonPath("$.type").isEqualTo("invalid_holder_key")
+                .jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("ui delivery mode"));
+
+        verifyNoInteractions(credentialSignerWorkflow);
+        verifyNoInteractions(statusListWorkflow);
+        verifyNoInteractions(issuanceService);
+        verifyNoInteractions(searchIdentifierIndexer);
+        verifyNoInteractions(credentialOfferService);
+        verifyNoInteractions(genericCredentialBuilder);
     }
 
     /**

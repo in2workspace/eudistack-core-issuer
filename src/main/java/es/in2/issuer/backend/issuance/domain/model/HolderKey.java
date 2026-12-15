@@ -51,9 +51,8 @@ public record HolderKey(Map<String, Object> cnf) {
     public static HolderKey fromRequest(JsonNode node) {
         if (node == null || node.isNull() || node.isMissingNode()) {
             throw new InvalidHolderKeyException(
-                    "holder_key is required for this credential type, in every delivery mode: its schema "
-                            + "declares no proof_types_supported, so no wallet key proof will ever "
-                            + "arrive and the request is the only source of a holder key");
+                    "invalid holder_key: it is required for this credential type with the direct delivery "
+                            + "mode, the only source of the holder key there is");
         }
         return new HolderKey(Map.of("jwk", validateAndCanonicalizeJwk(node)));
     }

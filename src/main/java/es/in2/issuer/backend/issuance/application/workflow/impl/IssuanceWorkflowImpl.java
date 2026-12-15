@@ -335,7 +335,7 @@ public class IssuanceWorkflowImpl implements IssuanceWorkflow {
                 // Whatever the mode: the direct mode builds no offer and ignores a valid grant.
                 .doOnNext(mode -> OfferGrantType.fromRequest(request.grantType()))
                 .flatMap(mode -> credentialTerms(configId, requestedValidity)
-                        .map(terms -> new CheckedDelivery(mode, holderCnf(configId, profile, request), terms)));
+                        .map(terms -> new CheckedDelivery(mode, holderCnf(mode, configId, profile, request), terms)));
 
         return auditTrail.withCorrelationId(processId, auditTrail.stageOnError(checks,
                         error -> requestRefusal(processId, request, error)))
@@ -343,7 +343,7 @@ public class IssuanceWorkflowImpl implements IssuanceWorkflow {
                         publicIssuerBaseUrl, checked.mode(), checked.cnf(), checked.terms()));
     }
 
-    /** What the checks after the permission accepted: the mode, the holder key of an exempt type and the terms. */
+    /** What the checks after the permission accepted: the mode, the holder key of a direct delivery and the terms. */
     private record CheckedDelivery(DeliveryMode mode, Map<String, Object> cnf, CredentialTerms terms) {
     }
 
@@ -354,21 +354,41 @@ public class IssuanceWorkflowImpl implements IssuanceWorkflow {
     }
 
     /**
-     * Scoped exception (AD-8): the machine LEARCredential types keep a cnf even though their schema
-     * declares no binding, sourced from the request holder_key. Not gated on the direct mode -- with
-     * proof_types_supported gone no key proof arrives through the wallet flow either, so the request is
-     * the only source of a holder key there is.
+     * Step 12 of the issuance checks, the holder key (EUD-254 design 1.1, AD-8): the binding depends on
+     * the delivery mode, not on the credential type.
+     * <ul>
+     *   <li>{@code email} or {@code ui}: the attestation is bound to the key the wallet proves when it
+     *       redeems the offer, so a {@code holder_key} is refused whatever the type -- nobody must believe
+     *       the attestation will carry it.</li>
+     *   <li>{@code direct} on a type bound to its holder: {@code holder_key} is required, an EC P-256
+     *       public JWK ({@link HolderKey#fromRequest}).</li>
+     *   <li>{@code direct} on an unbound type: there is nothing to bind, and a {@code holder_key} is
+     *       ignored, as before (the contract does not define this case).</li>
+     * </ul>
      *
-     * <p>Gated on !profile.requiresHolderBinding() as well as the id prefix (F4/S4): the prefix match alone
-     * would also fire for a future profile of the same family that recovers proof_types_supported, which
-     * would make holder_key required again for a type the schema now binds through a real key proof --
-     * exactly the invariant AD-9 exists to protect. HolderKey.fromRequest takes the public JWK only
-     * (code-review F1a/D3): kid/x5c carry no key material this path -- no wallet, no OID4VCI proof -- could
-     * ever verify.
+     * <p>Scoped exception (EUD-168 AD-8), until the machine profiles declare their binding: a machine
+     * LEARCredential with no {@code proof_types_supported} still takes its cnf from {@code holder_key}
+     * with {@code direct}.
      */
-    private static Map<String, Object> holderCnf(String configId, CredentialProfile profile, IssuanceRequest request) {
-        return HolderBindingExemption.isExempt(configId) && !profile.requiresHolderBinding()
-                ? HolderKey.fromRequest(request.holderKey()).cnf() : null;
+    private static Map<String, Object> holderCnf(DeliveryMode mode, String configId, CredentialProfile profile,
+                                                 IssuanceRequest request) {
+        if (!mode.isDirect()) {
+            if (hasHolderKey(request)) {
+                throw new InvalidHolderKeyException("invalid holder_key: it is not accepted with the "
+                        + mode.value + " delivery mode, where the attestation is bound to the key the wallet "
+                        + "proves when it redeems the offer");
+            }
+            return null;
+        }
+        boolean bound = profile.requiresHolderBinding()
+                || HolderBindingExemption.isExempt(configId);
+        return bound ? HolderKey.fromRequest(request.holderKey()).cnf() : null;
+    }
+
+    /** A {@code holder_key} member present in the request, whatever its value: JSON {@code null} counts as absent. */
+    private static boolean hasHolderKey(IssuanceRequest request) {
+        JsonNode holderKey = request.holderKey();
+        return holderKey != null && !holderKey.isNull() && !holderKey.isMissingNode();
     }
 
     /**
@@ -376,13 +396,9 @@ public class IssuanceWorkflowImpl implements IssuanceWorkflow {
      * dispatched or persisted.
      *
      * <p>Eligibility resolves as {@code tenant configuration ∩ schema ceiling}, with the ceiling as the
-     * default when no configuration exists. The ceiling ({@link SchemaDeliveryCeiling}) derives from
-     * {@code proof_types_supported}, the single signal of holder binding (ADR-110): direct delivery has
-     * no wallet and therefore no proof-of-possession, so a bound type cannot be delivered that way.
-     *
-     * <p>The intersection is what makes this a ceiling rather than a default. Tenant configuration can
-     * only narrow it -- a stored configuration listing {@code direct} for a bound type, written before
-     * this rule existed, is intersected away instead of honoured.
+     * default when no configuration exists. The ceiling ({@link SchemaDeliveryCeiling}) is the three
+     * modes for every type, bound or not (EUD-254 design 1.1, AD-9): {@code direct} on a bound type is
+     * decided by the holder key check, not here.
      *
      * <p>This decides mode eligibility only. Whether a holder key is present and well-formed is a
      * separate, request-level check made right after in {@link #performIssuanceFlow}; keeping that order
