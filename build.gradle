@@ -13,6 +13,8 @@ plugins {
 group = 'com.eudistack'
 version = '3.19.0'
 
+ext['logback.version'] = '1.5.32'
+
 java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(25)

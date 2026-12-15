@@ -5,8 +5,11 @@ import org.springframework.boot.autoconfigure.flyway.FlywayProperties;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.Collections;
 
 /**
  * Drives the tenant Flyway migrations by hand for an unregistered tenant schema, so an IT can
@@ -46,24 +49,47 @@ public final class TenantSchemaMigrations {
     }
 
     private static void grantToTenantRole(String jdbcUrl, String tenant, String schema) {
-        String roleName = "role_tenant_" + tenant;
-        String role = "\"" + roleName + "\"";
-        String quotedSchema = "\"" + schema + "\"";
+        String role = "role_tenant_" + tenant;
         try (Connection connection = DriverManager.getConnection(jdbcUrl,
-                PostgresIntegrationBase.postgresUsername(), PostgresIntegrationBase.postgresPassword());
-             Statement statement = connection.createStatement()) {
-            statement.execute("DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '" + roleName
-                    + "') THEN CREATE ROLE " + role + " NOLOGIN; END IF; END $$");
-            statement.execute("GRANT " + role + " TO " + PlatformDatabaseUsers.APP_USER
-                    + " WITH INHERIT FALSE, SET TRUE");
-            statement.execute("GRANT USAGE ON SCHEMA public TO " + role);
-            statement.execute("GRANT USAGE ON SCHEMA " + quotedSchema + " TO " + role);
-            statement.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA " + quotedSchema
-                    + " TO " + role);
-            statement.execute("GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA " + quotedSchema
-                    + " TO " + role);
+                PostgresIntegrationBase.postgresUsername(), PostgresIntegrationBase.postgresPassword())) {
+            if (!roleExists(connection, role)) {
+                execute(connection, "CREATE ROLE %I NOLOGIN", role);
+            }
+            execute(connection, "GRANT %I TO %I WITH INHERIT FALSE, SET TRUE", role, PlatformDatabaseUsers.APP_USER);
+            execute(connection, "GRANT USAGE ON SCHEMA public TO %I", role);
+            execute(connection, "GRANT USAGE ON SCHEMA %I TO %I", schema, role);
+            execute(connection, "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA %I TO %I", schema, role);
+            execute(connection, "GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA %I TO %I", schema, role);
         } catch (SQLException e) {
-            throw new IllegalStateException("Could not grant schema " + schema + " to " + roleName, e);
+            throw new IllegalStateException("Could not grant schema " + schema + " to " + role, e);
+        }
+    }
+
+    private static boolean roleExists(Connection connection, String role) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("SELECT 1 FROM pg_roles WHERE rolname = ?")) {
+            statement.setString(1, role);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next();
+            }
+        }
+    }
+
+    /** Runs {@code template} with each {@code %I} quoted as an identifier by PostgreSQL itself. */
+    private static void execute(Connection connection, String template, String... identifiers) throws SQLException {
+        String markers = String.join(", ", Collections.nCopies(identifiers.length + 1, "?"));
+        String sql;
+        try (PreparedStatement statement = connection.prepareStatement("SELECT format(" + markers + ")")) {
+            statement.setString(1, template);
+            for (int i = 0; i < identifiers.length; i++) {
+                statement.setString(i + 2, identifiers[i]);
+            }
+            try (ResultSet result = statement.executeQuery()) {
+                result.next();
+                sql = result.getString(1);
+            }
+        }
+        try (Statement statement = connection.createStatement()) {
+            statement.execute(sql);
         }
     }
 }
