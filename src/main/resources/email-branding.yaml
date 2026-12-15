@@ -22,6 +22,8 @@ email-branding:
     support-url: https://docs.eudistack.net
     knowledge-base-url: https://docs.eudistack.net/
   tenants:
+    cgcom:
+      logo: true
     dome:
       logo: true
       header-background: true
