@@ -1,6 +1,6 @@
 plugins {
     id 'java'
-    id 'org.springframework.boot' version '3.5.11'
+    id 'org.springframework.boot' version '3.5.16'
     id 'io.spring.dependency-management' version '1.1.7'
     id 'jacoco'
     id 'checkstyle'
@@ -11,9 +11,9 @@ plugins {
 }
 
 group = 'com.eudistack'
-version = '3.18.1'
+version = '3.19.0'
 
-ext['netty.version'] = '4.1.132.Final'
+ext['logback.version'] = '1.5.32'
 
 java {
     toolchain {
@@ -36,12 +36,12 @@ configurations {
 // src/audit and its tests in src/auditTest, compiled only in the full mode. enableAudit turns on by itself with
 // GitHub Packages credentials and is forced with -PenableAudit=true|false (the explicit value wins). Forced on
 // without credentials, the build fails instead of falling back to the public mode, which runs on the no-op.
-def auditActor = System.getenv('GITHUB_ACTOR') ?: findProperty('gpr.user')
-def auditToken = System.getenv('GITHUB_TOKEN') ?: findProperty('gpr.token')
+def packagesActor = System.getenv('GITHUB_ACTOR') ?: findProperty('gpr.user')
+def packagesToken = System.getenv('GITHUB_TOKEN') ?: findProperty('gpr.token')
 def enableAudit = findProperty('enableAudit') != null
         ? findProperty('enableAudit').toString().toBoolean()
-        : auditToken as boolean
-if (enableAudit && !auditToken) {
+        : packagesToken as boolean
+if (enableAudit && !packagesToken) {
     throw new GradleException('enableAudit=true but there are no GitHub Packages credentials to download the audit '
             + 'starter: set GITHUB_ACTOR and GITHUB_TOKEN (or gpr.user and gpr.token) with read:packages, or build '
             + 'the public mode with -PenableAudit=false')
@@ -80,13 +80,21 @@ configurations {
 
 repositories {
     mavenCentral()
+    maven {
+        name = 'EudistackSdk'
+        url = uri('https://maven.pkg.github.com/in2workspace/eudistack-enterprise-sdk')
+        credentials {
+            username = packagesActor
+            password = packagesToken
+        }
+    }
     if (enableAudit) {
         maven {
             name = 'GitHubPackages'
             url = uri('https://maven.pkg.github.com/in2workspace/eudistack-platform-audit-starter')
             credentials {
-                username = auditActor
-                password = auditToken
+                username = packagesActor
+                password = packagesToken
             }
         }
     }
@@ -156,24 +164,13 @@ dependencies {
     // --- Messaging (EUD-225: revocation-instruction queue, AD-5/AD-6) ---
     implementation 'org.springframework.boot:spring-boot-starter-amqp'
 
+    // --- Platform SDK: tenancy by role and observability (EUD-383) ---
+    implementation platform('com.eudistack:eudistack-sdk-bom:0.3.0')
+    implementation 'com.eudistack:eudistack-tenancy-webflux-starter'
+    implementation 'com.eudistack:eudistack-observability-starter'
+
     // --- Observability ---
     implementation 'org.springframework.boot:spring-boot-starter-aop'
-    implementation 'io.micrometer:context-propagation'
-    implementation 'io.micrometer:micrometer-tracing-bridge-otel'
-    implementation 'io.opentelemetry:opentelemetry-exporter-otlp'
-    runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
-    implementation 'net.logstash.logback:logstash-logback-encoder:8.0'
-    // Dual gRPC export (OTel Collector → Zipkin/Prometheus), alongside the HTTP/Jaeger path above
-    implementation 'io.micrometer:micrometer-registry-otlp'
-    implementation 'io.opentelemetry.proto:opentelemetry-proto:1.5.0-alpha'
-    // Boot has no Logback→OTel bridge; version pinned (not via the instrumentation BOM,
-    // which would override opentelemetry-api to a version Boot doesn't manage) to the
-    // release pairing with opentelemetry-api 1.49.0, the version Boot 3.5.11 manages.
-    implementation 'io.opentelemetry.instrumentation:opentelemetry-logback-appender-1.0:2.15.0-alpha'
-    implementation platform('io.grpc:grpc-bom:1.69.0')
-    implementation 'io.grpc:grpc-netty-shaded'
-    implementation 'io.grpc:grpc-stub'
-    implementation 'io.grpc:grpc-protobuf'
 
     // --- Audit outbox (EUD-244). Full mode only, and only here (DT-002 AD-12) ---
     if (enableAudit) {

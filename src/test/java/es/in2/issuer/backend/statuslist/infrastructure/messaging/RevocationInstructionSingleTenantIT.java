@@ -18,6 +18,7 @@ import es.in2.issuer.backend.statuslist.domain.util.factory.IssuerFactory;
 import es.in2.issuer.backend.statuslist.infrastructure.adapter.BitstringStatusListProvider;
 import es.in2.issuer.backend.statuslist.infrastructure.messaging.config.RevocationMessagingConfig;
 import es.in2.issuer.backend.statuslist.infrastructure.messaging.dto.RevocationInstructionMessage;
+import es.in2.issuer.backend.support.PlatformDatabaseUsers;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -69,7 +70,7 @@ class RevocationInstructionSingleTenantIT {
 
     private static final PostgreSQLContainer<?> POSTGRES =
             new PostgreSQLContainer<>(DockerImageName.parse("postgres:16-alpine"))
-                    .withInitScript("db/it/tenant-registry-init.sql");
+                    .withInitScripts("db/it/tenant-registry-init.sql", PlatformDatabaseUsers.INIT_SCRIPT);
 
     private static final RabbitMQContainer RABBITMQ =
             new RabbitMQContainer(DockerImageName.parse("rabbitmq:3.13-management-alpine"));
@@ -83,8 +84,7 @@ class RevocationInstructionSingleTenantIT {
     static void registerProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.r2dbc.url", () -> "r2dbc:postgresql://" + POSTGRES.getHost()
                 + ":" + POSTGRES.getFirstMappedPort() + "/" + POSTGRES.getDatabaseName());
-        registry.add("spring.r2dbc.username", POSTGRES::getUsername);
-        registry.add("spring.r2dbc.password", POSTGRES::getPassword);
+        PlatformDatabaseUsers.registerCredentials(registry);
         registry.add("spring.flyway.url", POSTGRES::getJdbcUrl);
         registry.add("issuer.messaging.revocation.enabled", () -> "true");
         registry.add("issuer.messaging.revocation.tenant-binding", () -> BOUND_TENANT);
@@ -271,7 +271,7 @@ class RevocationInstructionSingleTenantUnresolvableIT {
 
     private static final PostgreSQLContainer<?> POSTGRES =
             new PostgreSQLContainer<>(DockerImageName.parse("postgres:16-alpine"))
-                    .withInitScript("db/it/tenant-registry-init.sql");
+                    .withInitScripts("db/it/tenant-registry-init.sql", PlatformDatabaseUsers.INIT_SCRIPT);
 
     private static final RabbitMQContainer RABBITMQ =
             new RabbitMQContainer(DockerImageName.parse("rabbitmq:3.13-management-alpine"));
@@ -285,8 +285,7 @@ class RevocationInstructionSingleTenantUnresolvableIT {
     static void registerProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.r2dbc.url", () -> "r2dbc:postgresql://" + POSTGRES.getHost()
                 + ":" + POSTGRES.getFirstMappedPort() + "/" + POSTGRES.getDatabaseName());
-        registry.add("spring.r2dbc.username", POSTGRES::getUsername);
-        registry.add("spring.r2dbc.password", POSTGRES::getPassword);
+        PlatformDatabaseUsers.registerCredentials(registry);
         registry.add("spring.flyway.url", POSTGRES::getJdbcUrl);
         registry.add("issuer.messaging.revocation.enabled", () -> "true");
         registry.add("issuer.messaging.revocation.tenant-binding", () -> UNRESOLVABLE_TENANT);

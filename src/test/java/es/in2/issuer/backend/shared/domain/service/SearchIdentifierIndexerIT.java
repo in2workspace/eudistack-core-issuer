@@ -15,6 +15,7 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.util.AopTestUtils;
 import reactor.core.publisher.Mono;
 
 import java.nio.charset.StandardCharsets;
@@ -23,7 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import static es.in2.issuer.backend.shared.domain.util.Constants.SCHEMA_SUFFIX;
+import static es.in2.issuer.backend.support.TenantSchemaMigrations.SCHEMA_SUFFIX;
 import static es.in2.issuer.backend.shared.domain.util.Constants.TENANT_DOMAIN_CONTEXT_KEY;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -158,7 +159,7 @@ class SearchIdentifierIndexerIT extends PostgresIntegrationBase {
         entry(type, List.of(DNI));
         Issuance issued = issuance(type, "{\"dni\":\"12345678Z\"}");
         doReturn(Mono.error(new IllegalStateException("fingerprint write failed")))
-                .when(store).insertAll(eq(issued.getIssuanceId()), anyString(), anyList());
+                .when(AopTestUtils.<SearchIdentifierStore>getUltimateTargetObject(store)).insertAll(eq(issued.getIssuanceId()), anyString(), anyList());
 
         assertThatThrownBy(() -> inTenant(indexer.saveWithFingerprints(issued)))
                 .hasMessageContaining("fingerprint write failed");

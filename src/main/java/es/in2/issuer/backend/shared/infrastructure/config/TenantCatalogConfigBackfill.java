@@ -22,7 +22,7 @@ import static es.in2.issuer.backend.shared.domain.util.Constants.TENANT_DOMAIN_C
  * Fills, for every active tenant, the catalog entries that predate V15 (EUD-266): schema URI,
  * delivery modes, validity and subject, copied from the credential type files by
  * {@link CatalogEntryFiller}. SQL cannot read those files, hence this runner after
- * {@link TenantSchemaFlywayMigrator}.
+ * the SDK tenant schema migrator, which runs first.
  *
  * <p>Idempotent: an entry that is already complete is not written. A failure in one tenant is logged
  * and does not stop the others nor the start-up; the entries it leaves unfilled are filled when read

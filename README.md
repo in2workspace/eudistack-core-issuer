@@ -60,6 +60,10 @@ The Server application of the Issuer needs key environment variables to be confi
 - SPRING_R2DBC_USERNAME
 - SPRING_R2DBC_PASSWORD
 - SPRING_FLYWAY_URL
+- SPRING_FLYWAY_USER
+- SPRING_FLYWAY_PASSWORD
+
+Since 3.19.0 the database needs the platform users and a role per tenant: the pool connects as `eudistack_app_user`, the tenant schemas are migrated as `eudistack_flyway_user`, and each tenant of `public.tenant_registry` has its `role_tenant_<slug>`. `src/test/resources/db/it/platform-users.sql` shows the grants; the local stack of `eudistack-platform-dev` creates them.
 ##### SMTP Email Server
 - SPRING_MAIL_HOST
 - SPRING_MAIL_PORT
@@ -88,9 +92,11 @@ The Server application of the Issuer needs key environment variables to be confi
 docker run -d \
   --name issuer-api \
   -e SPRING_R2DBC_URL=r2dbc:postgresql://issuer-postgres:5432/issuer \
-  -e SPRING_R2DBC_USERNAME=postgres \
-  -e SPRING_R2DBC_PASSWORD=postgres \
+  -e SPRING_R2DBC_USERNAME=eudistack_app_user \
+  -e SPRING_R2DBC_PASSWORD=change-me \
   -e SPRING_FLYWAY_URL=jdbc:postgresql://issuer-postgres:5432/issuer \
+  -e SPRING_FLYWAY_USER=eudistack_flyway_user \
+  -e SPRING_FLYWAY_PASSWORD=change-me \
   -e SPRING_MAIL_HOST=smtp.example.com \
   -e SPRING_MAIL_PORT=1025 \
   -e SPRING_MAIL_USERNAME=example@example.com \

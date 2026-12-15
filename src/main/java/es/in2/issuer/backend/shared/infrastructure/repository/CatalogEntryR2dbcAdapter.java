@@ -15,6 +15,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -34,6 +35,7 @@ import java.util.Set;
  */
 @Component
 @RequiredArgsConstructor
+@Transactional
 public class CatalogEntryR2dbcAdapter implements CatalogEntryPort {
 
     private static final String DEFAULT_SEPARATOR = " ";

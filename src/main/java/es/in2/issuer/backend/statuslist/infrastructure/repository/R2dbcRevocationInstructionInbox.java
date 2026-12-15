@@ -6,6 +6,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Mono;
 
 import java.time.Duration;
@@ -30,6 +31,7 @@ import static es.in2.issuer.backend.statuslist.domain.util.Preconditions.require
 @Slf4j
 @Repository
 @RequiredArgsConstructor
+@Transactional
 public class R2dbcRevocationInstructionInbox implements RevocationInstructionInbox {
 
     private static final Duration CLAIM_LEASE_WINDOW = Duration.ofSeconds(60);

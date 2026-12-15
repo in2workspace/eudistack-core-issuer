@@ -3,6 +3,8 @@ package es.in2.issuer.backend.support;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import es.in2.issuer.backend.shared.domain.service.JWTService;
+import io.r2dbc.spi.ConnectionFactories;
+import io.r2dbc.spi.ConnectionFactoryOptions;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -21,9 +23,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
-import static es.in2.issuer.backend.shared.domain.util.Constants.SCHEMA_SUFFIX;
 import static es.in2.issuer.backend.shared.domain.util.Constants.X_TENANT_HEADER;
+import static es.in2.issuer.backend.support.TenantSchemaMigrations.schemaOf;
 
 /**
  * Shared Testcontainers Postgres fixture for EUD-75 (US-02) integration
@@ -34,10 +37,14 @@ import static es.in2.issuer.backend.shared.domain.util.Constants.X_TENANT_HEADER
  * — the standard Testcontainers "singleton container" pattern.
  *
  * <p>{@code tenant_registry} must be populated before the Spring context
- * starts because {@code TenantSchemaFlywayMigrator} reads it from an
+ * starts because the SDK tenant schema migrator reads it from an
  * {@code ApplicationRunner} to decide which {@code <tenant>_issuer} schemas
  * to create and Flyway-migrate; {@code withInitScript} runs via JDBC right
- * after the container starts, ahead of context refresh.
+ * after the container starts, ahead of context refresh. The script also
+ * creates the platform users and tenant roles ({@link PlatformDatabaseUsers}):
+ * the application connects and migrates as the platform users, while
+ * {@link #databaseClient} is the container superuser, the DBA of the tests,
+ * which seeds and reads any schema outside the tenancy.
  *
  * <p>Started eagerly in a static initializer (the classic Testcontainers
  * "singleton container" pattern) rather than via {@code @Testcontainers}/
@@ -69,18 +76,24 @@ public abstract class PostgresIntegrationBase {
      */
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
             .withCommand("postgres", "-c", "fsync=off", "-c", "max_connections=500")
-            .withInitScript("db/it/tenant-registry-init.sql");
+            .withInitScripts("db/it/tenant-registry-init.sql", PlatformDatabaseUsers.INIT_SCRIPT);
 
     static {
         POSTGRES.start();
     }
 
+    /** The DBA of the tests: seeds and reads any schema, never through the tenancy of the application. */
+    protected static final DatabaseClient databaseClient = DatabaseClient.create(ConnectionFactories.get(
+            ConnectionFactoryOptions.parse(postgresR2dbcUrl()).mutate()
+                    .option(ConnectionFactoryOptions.USER, POSTGRES.getUsername())
+                    .option(ConnectionFactoryOptions.PASSWORD, POSTGRES.getPassword())
+                    .build()));
+
     @DynamicPropertySource
     static void registerPostgresProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.r2dbc.url", PostgresIntegrationBase::postgresR2dbcUrl);
-        registry.add("spring.r2dbc.username", POSTGRES::getUsername);
-        registry.add("spring.r2dbc.password", POSTGRES::getPassword);
         registry.add("spring.flyway.url", POSTGRES::getJdbcUrl);
+        PlatformDatabaseUsers.registerCredentials(registry);
     }
 
     /** The shared database, for an IT that starts a second application on it (another issuer instance). */
@@ -89,23 +102,27 @@ public abstract class PostgresIntegrationBase {
                 + POSTGRES.getDatabaseName();
     }
 
-    protected static String postgresJdbcUrl() {
-        return POSTGRES.getJdbcUrl();
+    /** {@code arguments} plus those that point another application at the shared database, as the platform users. */
+    protected static String[] withDatabaseArguments(String... arguments) {
+        return Stream.concat(Stream.of(arguments), Stream.of(
+                "--spring.r2dbc.url=" + postgresR2dbcUrl(),
+                "--spring.r2dbc.username=" + PlatformDatabaseUsers.APP_USER,
+                "--spring.r2dbc.password=" + PlatformDatabaseUsers.APP_PASSWORD,
+                "--spring.flyway.url=" + POSTGRES.getJdbcUrl(),
+                "--spring.flyway.user=" + PlatformDatabaseUsers.FLYWAY_USER,
+                "--spring.flyway.password=" + PlatformDatabaseUsers.FLYWAY_PASSWORD)).toArray(String[]::new);
     }
 
-    protected static String postgresUsername() {
+    static String postgresUsername() {
         return POSTGRES.getUsername();
     }
 
-    protected static String postgresPassword() {
+    static String postgresPassword() {
         return POSTGRES.getPassword();
     }
 
     @LocalServerPort
     protected int port;
-
-    @Autowired
-    protected DatabaseClient databaseClient;
 
     @Autowired
     protected PasswordEncoder apiClientPasswordEncoder;
@@ -128,7 +145,7 @@ public abstract class PostgresIntegrationBase {
     protected Mono<Void> seedApiClient(String tenant, String clientId, String rawSecret,
                                         boolean canTriggerIssuance, String authorizationStatus) {
         String secretHash = apiClientPasswordEncoder.encode(rawSecret);
-        String schema = tenant + SCHEMA_SUFFIX;
+        String schema = schemaOf(tenant);
         return databaseClient.sql("INSERT INTO \"" + schema + "\".api_client "
                         + "(client_id, authorization_status, can_trigger_issuance, secret_hash) "
                         + "VALUES (:clientId, :status, :canTriggerIssuance, :secretHash)")

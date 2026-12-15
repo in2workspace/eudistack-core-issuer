@@ -25,6 +25,7 @@ import es.in2.issuer.backend.shared.domain.service.AuditService;
 import es.in2.issuer.backend.shared.domain.spi.RecordingAuditTrail;
 import es.in2.issuer.backend.shared.domain.service.IssuanceService;
 import es.in2.issuer.backend.shared.domain.service.TenantCredentialProfileService;
+import es.in2.issuer.backend.shared.domain.service.TenantRegistryService;
 import es.in2.issuer.backend.shared.domain.spi.CredentialProfileCatalog;
 import es.in2.issuer.backend.shared.domain.util.factory.GenericCredentialBuilder;
 import es.in2.issuer.backend.shared.infrastructure.config.FileAuthorizationMatrixProvider;
@@ -42,6 +43,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static es.in2.issuer.backend.shared.domain.util.Constants.TENANT_DOMAIN_CONTEXT_KEY;
+import static es.in2.issuer.backend.support.TenantRegistryStubs.powerDomainIsTenantName;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -101,7 +103,8 @@ class CredentialOfferRenewalWorkflowImplTest {
         when(profiles.isProfileAllowed(anyString())).thenReturn(Mono.just(true));
         PowerAuthorizationService decisionPoint = new PowerAuthorizationServiceImpl(
                 new FileAuthorizationMatrixProvider("", mock(AuditService.class)),
-                callerProvider, decisionAuditService, new RecordingAuditTrail(), MAPPER);
+                callerProvider, decisionAuditService, new RecordingAuditTrail(), MAPPER,
+                powerDomainIsTenantName(mock(TenantRegistryService.class)));
         Map<String, CredentialProfile> loaded = Map.of(LEAR_TYPE, LEAR_PROFILE, LABEL_TYPE, LABEL_PROFILE);
         CredentialProfileCatalog catalog = mock(CredentialProfileCatalog.class);
         when(catalog.getByConfigurationId(anyString()))

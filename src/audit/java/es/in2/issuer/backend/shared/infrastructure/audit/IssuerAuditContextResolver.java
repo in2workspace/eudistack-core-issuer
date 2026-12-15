@@ -4,6 +4,7 @@ import com.eudistack.auditoria.domain.ActorKind;
 import com.eudistack.auditoria.domain.AuditActor;
 import com.eudistack.auditoria.domain.AuditContext;
 import com.eudistack.auditoria.port.ReactiveAuditContextResolver;
+import com.eudistack.tenancy.TenantContextKeys;
 import es.in2.issuer.backend.shared.domain.service.AccessTokenService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
@@ -16,7 +17,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
-import static es.in2.issuer.backend.shared.domain.util.Constants.TENANT_DOMAIN_CONTEXT_KEY;
 
 /**
  * Tells the audit starter who is acting in a request: the tenant of the request and the caller of its
@@ -42,7 +42,7 @@ public class IssuerAuditContextResolver implements ReactiveAuditContextResolver 
     @Override
     public Mono<AuditContext> resolve(ServerWebExchange exchange, @Nullable Authentication authentication) {
         return Mono.deferContextual(ctx -> {
-            String tenant = ctx.getOrDefault(TENANT_DOMAIN_CONTEXT_KEY, "");
+            String tenant = ctx.getOrDefault(TenantContextKeys.TENANT, "");
             if (tenant.isBlank() || !(authentication instanceof JwtAuthenticationToken jwtAuthentication)) {
                 return Mono.empty();
             }

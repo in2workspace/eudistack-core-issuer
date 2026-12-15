@@ -16,6 +16,7 @@ import es.in2.issuer.backend.shared.domain.model.enums.CredentialStatusEnum;
 import es.in2.issuer.backend.shared.domain.service.VerifierService;
 import es.in2.issuer.backend.shared.domain.spi.IssuancePort;
 import es.in2.issuer.backend.statuslist.domain.model.dto.RevokeCredentialRequest;
+import es.in2.issuer.backend.support.PlatformDatabaseUsers;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -87,8 +88,7 @@ class BitstringStatusListControllerRevokeIT {
         registry.add("spring.r2dbc.url", () ->
                 "r2dbc:postgresql://" + POSTGRES.getHost() + ":" + POSTGRES.getFirstMappedPort()
                         + "/" + POSTGRES.getDatabaseName());
-        registry.add("spring.r2dbc.username", POSTGRES::getUsername);
-        registry.add("spring.r2dbc.password", POSTGRES::getPassword);
+        PlatformDatabaseUsers.registerCredentials(registry);
         registry.add("spring.flyway.url", POSTGRES::getJdbcUrl);
         // Real profile definitions copied from dev-tools/schemas/ (single source of truth,
         // normally mounted at file:/etc/eudistack/schemas in Docker) — see
@@ -116,6 +116,7 @@ class BitstringStatusListControllerRevokeIT {
                            ('%s', 'Tenant B', 'multi_org', 'active')
                     ON CONFLICT (schema_name) DO NOTHING
                     """.formatted(TENANT_A, TENANT_B));
+            PlatformDatabaseUsers.create(conn);
         } catch (SQLException e) {
             throw new IllegalStateException("Failed to seed tenant_registry for IT", e);
         }

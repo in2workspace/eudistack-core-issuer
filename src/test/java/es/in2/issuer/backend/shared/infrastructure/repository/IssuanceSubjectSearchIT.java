@@ -9,7 +9,6 @@ import es.in2.issuer.backend.support.TenantSchemaMigrations;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.flyway.FlywayProperties;
-import org.springframework.boot.autoconfigure.r2dbc.R2dbcProperties;
 
 import java.util.Map;
 import java.util.UUID;
@@ -28,21 +27,20 @@ class IssuanceSubjectSearchIT extends PostgresIntegrationBase {
     private static final String TENANT = "e2e";
 
     @Autowired private FlywayProperties flywayProperties;
-    @Autowired private R2dbcProperties r2dbcProperties;
     @Autowired private IssuancePort issuancePort;
     @Autowired private SearchIdentifierIndexer searchIdentifierIndexer;
 
     @Test
     void migration_backfillsWithTheNormalizationOfTheApplication() {
         String tenant = "subject_search_backfill";
-        TenantSchemaMigrations.migrate(flywayProperties, r2dbcProperties, tenant, "21");
+        TenantSchemaMigrations.migrate(flywayProperties, tenant, "21");
         UUID named = UUID.randomUUID();
         UUID unnamed = UUID.randomUUID();
         databaseClient.sql("INSERT INTO " + table(tenant) + " (issuance_id, credential_status, subject) VALUES "
                         + "('" + named + "', 'VALID', '  María  GARCÍA López'), ('" + unnamed + "', 'DRAFT', NULL)")
                 .then().block();
 
-        TenantSchemaMigrations.migrate(flywayProperties, r2dbcProperties, tenant, null);
+        TenantSchemaMigrations.migrate(flywayProperties, tenant, null);
 
         assertThat(subjectSearch(tenant, named)).isEqualTo("maria garcia lopez");
         assertThat(subjectSearch(tenant, unnamed)).isNull();
@@ -51,7 +49,7 @@ class IssuanceSubjectSearchIT extends PostgresIntegrationBase {
     @Test
     void migration_indexesWithTrigrams_andLeavesTheExtensionInPublic() {
         String tenant = "subject_search_index";
-        TenantSchemaMigrations.migrate(flywayProperties, r2dbcProperties, tenant, null);
+        TenantSchemaMigrations.migrate(flywayProperties, tenant, null);
 
         Map<String, Object> index = databaseClient.sql("SELECT indexdef FROM pg_indexes WHERE schemaname = :schema "
                         + "AND indexname = 'idx_issuance_subject_search'")

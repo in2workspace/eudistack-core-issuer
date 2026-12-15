@@ -3,6 +3,8 @@ package es.in2.issuer.backend.shared.infrastructure.repository;
 import es.in2.issuer.backend.support.PostgresIntegrationBase;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -27,8 +29,14 @@ class R2dbcVolumeCounterStoreIT extends PostgresIntegrationBase {
     @Autowired
     private R2dbcVolumeCounterStore store;
 
+    @Autowired
+    private DatabaseClient applicationDatabaseClient;
+
+    @Autowired
+    private TransactionalOperator transactionalOperator;
+
     private <T> Mono<T> scoped(Mono<T> mono) {
-        return mono.contextWrite(ctx -> ctx.put(TENANT_DOMAIN_CONTEXT_KEY, TENANT));
+        return transactionalOperator.transactional(mono).contextWrite(ctx -> ctx.put(TENANT_DOMAIN_CONTEXT_KEY, TENANT));
     }
 
     private static Instant second(int offset) {
@@ -42,7 +50,7 @@ class R2dbcVolumeCounterStoreIT extends PostgresIntegrationBase {
     @Test
     void concurrentIncrements_fromTwoInstances_neverLoseACount() {
         String key = "issuance:" + UUID.randomUUID();
-        R2dbcVolumeCounterStore otherInstance = new R2dbcVolumeCounterStore(databaseClient);
+        R2dbcVolumeCounterStore otherInstance = new R2dbcVolumeCounterStore(applicationDatabaseClient);
 
         List<Long> counts = Flux.range(0, 40)
                 .flatMap(i -> increment(i % 2 == 0 ? store : otherInstance, key, 0)

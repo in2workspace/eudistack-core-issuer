@@ -29,6 +29,7 @@ import es.in2.issuer.backend.statuslist.domain.util.factory.IssuerFactory;
 import es.in2.issuer.backend.statuslist.infrastructure.adapter.BitstringStatusListProvider;
 import es.in2.issuer.backend.statuslist.infrastructure.messaging.config.RevocationMessagingConfig;
 import es.in2.issuer.backend.statuslist.infrastructure.messaging.dto.RevocationInstructionMessage;
+import es.in2.issuer.backend.support.PlatformDatabaseUsers;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -71,7 +72,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static es.in2.issuer.backend.shared.domain.util.Constants.SCHEMA_SUFFIX;
+import static es.in2.issuer.backend.support.TenantSchemaMigrations.SCHEMA_SUFFIX;
 import static es.in2.issuer.backend.shared.domain.util.Constants.TENANT_DOMAIN_CONTEXT_KEY;
 import static es.in2.issuer.backend.shared.domain.util.Constants.X_TENANT_HEADER;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -103,7 +104,7 @@ class RevocationInstructionListenerIT {
 
     private static final PostgreSQLContainer<?> POSTGRES =
             new PostgreSQLContainer<>(DockerImageName.parse("postgres:16-alpine"))
-                    .withInitScript("db/it/tenant-registry-init.sql");
+                    .withInitScripts("db/it/tenant-registry-init.sql", PlatformDatabaseUsers.INIT_SCRIPT);
 
     private static final RabbitMQContainer RABBITMQ =
             new RabbitMQContainer(DockerImageName.parse("rabbitmq:3.13-management-alpine"));
@@ -117,8 +118,7 @@ class RevocationInstructionListenerIT {
     static void registerProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.r2dbc.url", () -> "r2dbc:postgresql://" + POSTGRES.getHost()
                 + ":" + POSTGRES.getFirstMappedPort() + "/" + POSTGRES.getDatabaseName());
-        registry.add("spring.r2dbc.username", POSTGRES::getUsername);
-        registry.add("spring.r2dbc.password", POSTGRES::getPassword);
+        PlatformDatabaseUsers.registerCredentials(registry);
         registry.add("spring.flyway.url", POSTGRES::getJdbcUrl);
 
         registry.add("issuer.messaging.revocation.enabled", () -> "true");

@@ -5,9 +5,11 @@
 --
 -- public.tenant_registry is NOT owned by the Issuer in production (see
 -- platform-dev/postgres/init-databases.sh). It must exist here too because
--- TenantSchemaFlywayMigrator (an ApplicationRunner) reads it on startup to
--- decide which <tenant>_issuer schemas to create and Flyway-migrate — without
--- this seed, no tenant schema (and therefore no api_client table) exists.
+-- the SDK tenant schema migrator reads it on startup to decide which
+-- <tenant>_issuer schemas to create and Flyway-migrate — without this seed,
+-- no tenant schema (and therefore no api_client table) exists.
+--
+-- The platform users and the tenant roles come next, from platform-users.sql.
 -- =============================================================================
 CREATE TABLE IF NOT EXISTS public.tenant_registry (
     schema_name   VARCHAR(64)  PRIMARY KEY,

@@ -14,12 +14,14 @@ import es.in2.issuer.backend.shared.domain.model.searchidentifier.SearchIdentifi
 import es.in2.issuer.backend.shared.domain.service.SearchIdentifierIndexer;
 import es.in2.issuer.backend.shared.domain.spi.CatalogEntryPort;
 import es.in2.issuer.backend.shared.domain.spi.IssuancePort;
+import es.in2.issuer.backend.support.AuditOutboxDatabase;
 import es.in2.issuer.backend.shared.domain.spi.TenantSecretKeyPort;
 import es.in2.issuer.backend.shared.domain.util.SubjectSearch;
 import es.in2.issuer.backend.support.PostgresIntegrationBase;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationHandler;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
@@ -47,7 +49,7 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import static es.in2.issuer.backend.shared.domain.util.Constants.SCHEMA_SUFFIX;
+import static es.in2.issuer.backend.support.TenantSchemaMigrations.SCHEMA_SUFFIX;
 import static es.in2.issuer.backend.shared.domain.util.Constants.TENANT_DOMAIN_CONTEXT_KEY;
 import static es.in2.issuer.backend.shared.domain.util.Constants.X_TENANT_HEADER;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -64,6 +66,11 @@ import static org.assertj.core.api.Assertions.assertThat;
         "auditoria.dispatcher.enabled=false",
         "logging.level.es.in2=DEBUG"})
 class IssuanceSearchIT extends PostgresIntegrationBase {
+
+    @BeforeAll
+    static void createAuditOutbox() {
+        AuditOutboxDatabase.create(databaseClient);
+    }
 
     private static final String TENANT = "e2e-tenant-a";
     private static final String OTHER_TENANT = "e2e-tenant-b";
@@ -381,8 +388,9 @@ class IssuanceSearchIT extends PostgresIntegrationBase {
                     .isEqualTo(HttpStatus.UNAUTHORIZED.value());
             softly.assertThat(refused(operation, forged, TENANT)).as(operation + " with a token that is not valid")
                     .containsExactly(HttpStatus.UNAUTHORIZED.value(), "invalid_token");
+            // The SDK tenant filter answers before the API (EUD-383, D-15), in place of its tenant_not_resolved.
             softly.assertThat(refused(operation, token, null)).as(operation + " without a tenant")
-                    .containsExactly(HttpStatus.FORBIDDEN.value(), "tenant_not_resolved");
+                    .containsExactly(HttpStatus.BAD_REQUEST.value(), "about:blank");
         }
         softly.assertThat(queryEvents()).as("events of the query").isEqualTo(before);
         softly.assertAll();

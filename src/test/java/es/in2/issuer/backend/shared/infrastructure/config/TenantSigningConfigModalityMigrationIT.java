@@ -6,12 +6,11 @@ import org.flywaydb.core.api.configuration.FluentConfiguration;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.flyway.FlywayProperties;
-import org.springframework.boot.autoconfigure.r2dbc.R2dbcProperties;
 import org.springframework.dao.DataIntegrityViolationException;
 
 import java.util.List;
 
-import static es.in2.issuer.backend.shared.domain.util.Constants.SCHEMA_SUFFIX;
+import static es.in2.issuer.backend.support.TenantSchemaMigrations.schemaOf;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -31,7 +30,6 @@ class TenantSigningConfigModalityMigrationIT extends PostgresIntegrationBase {
     private static final String QTSP_CONFIG = "'{\"k\":\"v\"}'::jsonb";
 
     @Autowired private FlywayProperties flywayProperties;
-    @Autowired private R2dbcProperties r2dbcProperties;
 
     @Test
     void migration_withDuplicateRows_keepsNewestActiveAndWithdrawsOlder() {
@@ -71,7 +69,6 @@ class TenantSigningConfigModalityMigrationIT extends PostgresIntegrationBase {
     @Test
     void migration_onFreshSchemaWithoutRows_succeeds() {
         String schema = schemaOf("tsc-fresh");
-        databaseClient.sql("CREATE SCHEMA IF NOT EXISTS \"" + schema + "\"").then().block();
 
         migrateFully(schema);
 
@@ -229,13 +226,8 @@ class TenantSigningConfigModalityMigrationIT extends PostgresIntegrationBase {
         return schema;
     }
 
-    private static String schemaOf(String tenant) {
-        return tenant + SCHEMA_SUFFIX;
-    }
-
     private String createSchemaAndMigrateTo(String tenant, String targetVersion) {
         String schema = schemaOf(tenant);
-        databaseClient.sql("CREATE SCHEMA IF NOT EXISTS \"" + schema + "\"").then().block();
         flyway(schema).target(targetVersion).load().migrate();
         return schema;
     }
@@ -246,10 +238,11 @@ class TenantSigningConfigModalityMigrationIT extends PostgresIntegrationBase {
 
     private FluentConfiguration flyway(String schema) {
         return Flyway.configure()
-                .dataSource(flywayProperties.getUrl(), r2dbcProperties.getUsername(), r2dbcProperties.getPassword())
+                .dataSource(flywayProperties.getUrl(), flywayProperties.getUser(), flywayProperties.getPassword())
                 .locations("classpath:db/tenant")
                 .defaultSchema(schema)
                 .schemas(schema)
+                .createSchemas(true)
                 .table("flyway_schema_history");
     }
 

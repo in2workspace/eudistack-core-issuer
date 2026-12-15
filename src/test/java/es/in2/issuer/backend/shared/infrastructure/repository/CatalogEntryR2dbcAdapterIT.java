@@ -12,7 +12,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.flyway.FlywayProperties;
-import org.springframework.boot.autoconfigure.r2dbc.R2dbcProperties;
 import reactor.core.publisher.Mono;
 import reactor.util.context.Context;
 
@@ -33,13 +32,11 @@ class CatalogEntryR2dbcAdapterIT extends PostgresIntegrationBase {
     private static final String DOCTORID_URI = "https://registry.eudistack.net/schemas/doctorid/1.0.0/dc+sd-jwt";
 
     @Autowired private FlywayProperties flywayProperties;
-    @Autowired private R2dbcProperties r2dbcProperties;
     @Autowired private CatalogEntryPort port;
 
     @BeforeAll
-    static void migrateTenantSchema(@Autowired FlywayProperties flywayProperties,
-                                    @Autowired R2dbcProperties r2dbcProperties) {
-        TenantSchemaMigrations.migrate(flywayProperties, r2dbcProperties, TENANT, null);
+    static void migrateTenantSchema(@Autowired FlywayProperties flywayProperties) {
+        TenantSchemaMigrations.migrate(flywayProperties, TENANT, null);
     }
 
     @BeforeEach

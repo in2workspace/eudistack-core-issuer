@@ -9,7 +9,6 @@ import es.in2.issuer.backend.support.TenantSchemaMigrations;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.flyway.FlywayProperties;
-import org.springframework.boot.autoconfigure.r2dbc.R2dbcProperties;
 import org.springframework.dao.DataIntegrityViolationException;
 
 import java.time.Instant;
@@ -34,14 +33,13 @@ class IssuanceLastChangedAtIT extends PostgresIntegrationBase {
     private static final String TENANT = "e2e";
 
     @Autowired private FlywayProperties flywayProperties;
-    @Autowired private R2dbcProperties r2dbcProperties;
     @Autowired private IssuancePort issuancePort;
     @Autowired private SearchIdentifierIndexer searchIdentifierIndexer;
 
     @Test
     void migration_backfillsFromUpdatedAt_thenCreatedAt_andMakesTheColumnMandatory() {
         String tenant = "last_changed_backfill";
-        TenantSchemaMigrations.migrate(flywayProperties, r2dbcProperties, tenant, "18");
+        TenantSchemaMigrations.migrate(flywayProperties, tenant, "18");
         UUID withUpdated = UUID.randomUUID();
         UUID onlyCreated = UUID.randomUUID();
         databaseClient.sql("INSERT INTO " + table(tenant) + " (issuance_id, credential_status, created_at, updated_at) VALUES "
@@ -49,7 +47,7 @@ class IssuanceLastChangedAtIT extends PostgresIntegrationBase {
                         + "('" + onlyCreated + "', 'DRAFT', '2026-03-01T00:00:00Z', NULL)")
                 .then().block();
 
-        TenantSchemaMigrations.migrate(flywayProperties, r2dbcProperties, tenant, null);
+        TenantSchemaMigrations.migrate(flywayProperties, tenant, null);
 
         assertThat(lastChangedAt(tenant, withUpdated)).isEqualTo(Instant.parse("2026-02-01T00:00:00Z"));
         assertThat(lastChangedAt(tenant, onlyCreated)).isEqualTo(Instant.parse("2026-03-01T00:00:00Z"));
@@ -60,7 +58,7 @@ class IssuanceLastChangedAtIT extends PostgresIntegrationBase {
     @Test
     void migration_createsTheKeysetIndexes() {
         String tenant = "last_changed_indexes";
-        TenantSchemaMigrations.migrate(flywayProperties, r2dbcProperties, tenant, null);
+        TenantSchemaMigrations.migrate(flywayProperties, tenant, null);
 
         List<String> indexes = databaseClient.sql("SELECT indexname FROM pg_indexes WHERE schemaname = :schema "
                         + "AND tablename = 'issuance'")

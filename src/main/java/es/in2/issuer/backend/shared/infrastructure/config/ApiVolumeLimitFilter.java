@@ -24,7 +24,7 @@ import java.util.Optional;
  * else is decided.
  *
  * <p>Runs after authentication, since the limit depends on who sends the request, and after
- * {@link TenantDomainWebFilter}, since the counters live in the tenant's schema. A request that names no
+ * the SDK tenant filter, since the counters live in the tenant's schema. A request that names no
  * organization is not counted here: it is rejected downstream on its own merits, and {@link RateLimitFilter}
  * counts it per address ({@link #COUNTED_ATTRIBUTE}). If the counters cannot be
  * read, the request goes on (fail open) and the failure is logged: the limit protects the API, it must not
@@ -36,8 +36,11 @@ import java.util.Optional;
 @Slf4j
 public class ApiVolumeLimitFilter implements WebFilter, Ordered {
 
-    /** After {@link TenantDomainWebFilter}, before {@link IdempotencyFilter}: a replay is counted too. */
-    public static final int ORDER = TenantDomainWebFilter.ORDER + 10;
+    /**
+     * After Spring Security ({@code -100}), which gives the requester, and the SDK tenant filter
+     * ({@code HIGHEST_PRECEDENCE + 10}); before {@link IdempotencyFilter}: a replay is counted too.
+     */
+    public static final int ORDER = 10;
 
     /**
      * Exchange attribute set when the request was counted in the volume limit of its requester, allowed or not.
