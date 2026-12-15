@@ -571,18 +571,20 @@ class RevocationWorkflowTest {
                         .contextWrite(ReactiveSecurityContextHolder.withAuthentication(auth))
         ).verifyComplete();
 
+        ArgumentCaptor<Map<String, Object>> attemptedDetails = ArgumentCaptor.forClass(Map.class);
         ArgumentCaptor<Map<String, Object>> successDetails = ArgumentCaptor.forClass(Map.class);
         InOrder inOrder = inOrder(auditService);
         inOrder.verify(auditService).auditAttempted(
-                eq("credential.revoke.attempted"), eq("alice@example.com"), eq("credential"), eq(ISSUANCE_ID), any());
+                eq("credential.revoke.attempted"), eq("alice@example.com"), eq("credential"), eq(ISSUANCE_ID), attemptedDetails.capture());
         inOrder.verify(auditService).auditSuccess(
                 eq("credential.revoked"), eq("alice@example.com"), eq("credential"), eq(ISSUANCE_ID), successDetails.capture());
 
         assertThat(successDetails.getValue())
                 .containsEntry("organizationId", "VATES-A15456585")
-                .containsEntry("reason", "Baja del empleado")
                 .containsEntry("outcome", "success")
                 .doesNotContainKeys("email", "subject", "token");
+        assertReasonLoggedOnlyAsPresence(attemptedDetails.getValue(), "Baja del empleado");
+        assertReasonLoggedOnlyAsPresence(successDetails.getValue(), "Baja del empleado");
     }
 
     @SuppressWarnings("unchecked")
@@ -596,7 +598,9 @@ class RevocationWorkflowTest {
 
         ArgumentCaptor<Map<String, Object>> successDetails = ArgumentCaptor.forClass(Map.class);
         verify(auditService).auditSuccess(eq("credential.revoked"), any(), eq("credential"), eq(ISSUANCE_ID), successDetails.capture());
-        assertThat(successDetails.getValue()).containsEntry("reason", "not-provided");
+        assertThat(successDetails.getValue()).doesNotContainKey("reason")
+                .containsEntry("reasonProvided", false)
+                .containsEntry("reasonLength", 0);
     }
 
     // ---------------------------------------------------------------- EC-02 (unknown actor)
@@ -633,7 +637,9 @@ class RevocationWorkflowTest {
         verify(auditService).auditFailure(eq("credential.revoke.failed"), any(), eq("invalid_status"), failureDetails.capture());
         assertThat(failureDetails.getValue())
                 .containsEntry("errorType", "invalid_status")
-                .containsEntry("organizationId", "VATES-A15456585");
+                .containsEntry("organizationId", "VATES-A15456585")
+                .doesNotContainKey("reason")
+                .containsEntry("reasonProvided", false);
         verify(statusListProvider, never()).revoke(any(), any(), any(), any());
     }
 
@@ -727,8 +733,9 @@ class RevocationWorkflowTest {
         // The notification has no way to carry the reason: id, type and status are all it receives.
         verify(emailService).sendCredentialStatusChangeNotification("to@example.com", "cred-123",
                 "learcredential.employee.w3c.4", "REVOKED");
-        assertThat(capturedSuccessDetails())
-                .containsEntry("reason", REASON)
+        Map<String, Object> successDetails = capturedSuccessDetails();
+        assertReasonLoggedOnlyAsPresence(successDetails, REASON);
+        assertThat(successDetails)
                 .containsEntry("organizationId", "VATES-A15456585")
                 .containsEntry("requesterOrganizationId", "VATES-REQUESTER")
                 // The holder reaches the encrypted audit store through EUD-244, never these log events (AC-13).
@@ -784,7 +791,9 @@ class RevocationWorkflowTest {
         verify(auditService).auditFailure(eq("credential.revoke.failed"), eq("anonymous"), eq("invalid_token"), details.capture());
         assertThat(details.getValue())
                 .containsEntry("actor", "anonymous")
-                .containsEntry("reason", "motivoforged=2")
+                .doesNotContainKey("reason")
+                .containsEntry("reasonProvided", true)
+                .containsEntry("reasonLength", "motivoforged=2".length())
                 .containsEntry("resourceId", "idforged=1")
                 .containsEntry("declaredClientAddress", "203.0.113.7")
                 .containsEntry("errorType", "invalid_token");
@@ -857,7 +866,7 @@ class RevocationWorkflowTest {
         StepVerifier.create(revokeIssuance(REASON)).expectError(AlreadyRevokedException.class).verify();
 
         verifyNoInteractions(statusListProvider, emailService);
-        assertThat(capturedFailureDetails("already_revoked")).containsEntry("reason", REASON);
+        assertReasonLoggedOnlyAsPresence(capturedFailureDetails("already_revoked"), REASON);
     }
 
     @ParameterizedTest
@@ -896,6 +905,32 @@ class RevocationWorkflowTest {
 
         verifyNoInteractions(issuanceService, statusListProvider, powerAuthorizationService);
         verify(auditService).auditFailure(eq("credential.revoke.failed"), any(), eq("BAD_REQUEST"), any());
+    }
+
+    @Test
+    void revokeIssuance_invalidShape_withAReason_tracesTheRejectionWithoutItsText() {
+        mockRequester();
+
+        StepVerifier.create(revocationWorkflow.revokeIssuance(PROCESS_ID, BEARER_TOKEN, "not-a-uuid", REASON, BASE_URL))
+                .expectError(InvalidRevocationRequestException.class)
+                .verify();
+
+        assertReasonLoggedOnlyAsPresence(capturedRejectionDetails(), REASON);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> capturedRejectionDetails() {
+        ArgumentCaptor<Map<String, Object>> details = ArgumentCaptor.forClass(Map.class);
+        verify(auditService).auditFailure(eq("credential.revoke.failed"), any(), eq("BAD_REQUEST"), details.capture());
+        return details.getValue();
+    }
+
+    /** SEC-23: the AUDIT log says whether a reason came and how long it was, never what it says. */
+    private static void assertReasonLoggedOnlyAsPresence(Map<String, Object> details, String reason) {
+        assertThat(details).doesNotContainKey("reason")
+                .containsEntry("reasonProvided", true)
+                .containsEntry("reasonLength", reason.codePointCount(0, reason.length()));
+        assertThat(details.values()).allSatisfy(value -> assertThat(String.valueOf(value)).doesNotContain(reason));
     }
 
     @Test
@@ -942,7 +977,7 @@ class RevocationWorkflowTest {
         StepVerifier.create(revokeIssuance(REASON)).expectError(StatusListUnavailableException.class).verify();
 
         verifyNoInteractions(emailService);
-        assertThat(capturedFailureDetails("status_list_unavailable")).isNotEmpty();
+        assertReasonLoggedOnlyAsPresence(capturedFailureDetails("status_list_unavailable"), REASON);
     }
 
     @Test
