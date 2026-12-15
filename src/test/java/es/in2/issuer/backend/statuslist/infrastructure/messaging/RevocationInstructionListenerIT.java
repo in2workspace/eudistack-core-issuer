@@ -409,8 +409,11 @@ class RevocationInstructionListenerIT {
                             && m.contains("outcome=success")
                             && m.contains("userId=system:revocation-instruction")
                             && m.contains("resourceId=" + issuanceId)
-                            && m.contains("reason=Baja voluntaria"));
+                            && m.contains("reasonProvided=true")
+                            && m.contains("reasonLength=" + "Baja voluntaria".length()));
         });
+        // SEC-23: the free-text reason may carry personal data, so no line of the AUDIT log carries it.
+        assertThat(auditMessages()).noneMatch(m -> m.contains("Baja voluntaria"));
         assertThat(auditMessages()).noneMatch(m -> m.contains("userId=unknown") || m.contains("holder@example.com"));
     }
 

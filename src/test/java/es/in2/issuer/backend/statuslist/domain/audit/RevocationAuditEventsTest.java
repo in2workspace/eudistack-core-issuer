@@ -120,6 +120,46 @@ class RevocationAuditEventsTest {
             // Assert
             assertEquals("see [redacted] please", entry.details().get("revocation_reason"));
         }
+
+        @Test
+        void applied_reasonWithInvisibleFormatCharacters_removesThemAndKeepsTheRest() {
+            // Arrange & Act: a right-to-left override and a zero-width space would make it read otherwise
+            AuditEntry entry = RevocationAuditEvents.applied(ISSUANCE_ID, Origin.REQUEST,
+                    "abc\u202Edef\u200Bghi", HOLDER);
+
+            // Assert
+            assertEquals("abcdefghi", entry.details().get("revocation_reason"));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"\u200B", "\u200B\u202E", "\uFEFF \u2066\u2069", "\u200B\n\u200F"})
+        void applied_reasonMadeOnlyOfInvisibleCharacters_carriesTheNotProvidedSentinel(String reason) {
+            // Arrange & Act
+            AuditEntry entry = RevocationAuditEvents.applied(ISSUANCE_ID, Origin.REQUEST, reason, HOLDER);
+
+            // Assert
+            assertEquals(RevocationAuditEvents.REASON_NOT_PROVIDED, entry.details().get("revocation_reason"));
+        }
+
+        @Test
+        void applied_jwtSplitByZeroWidthSpaces_isStillRedacted() {
+            // Arrange & Act: removing them after the redaction would put the token back together
+            AuditEntry entry = RevocationAuditEvents.applied(ISSUANCE_ID, Origin.REQUEST,
+                    "see eyJhbGciOi\u200BJFUzI1NiJ9.eyJzdWIi\u200BOiIxIn0.c2lnbmF0dXJl please", HOLDER);
+
+            // Assert
+            assertEquals("see [redacted] please", entry.details().get("revocation_reason"));
+        }
+
+        @Test
+        void applied_reasonOverTheLimitOnlyBecauseOfInvisibleCharacters_isNotTruncated() {
+            // Arrange & Act: the limit is applied after removing them
+            String reason = "x".repeat(RevocationAuditEvents.MAX_REASON_LENGTH) + "\u200B".repeat(10);
+            AuditEntry entry = RevocationAuditEvents.applied(ISSUANCE_ID, Origin.REQUEST, reason, HOLDER);
+
+            // Assert
+            assertEquals("x".repeat(RevocationAuditEvents.MAX_REASON_LENGTH), entry.details().get("revocation_reason"));
+        }
     }
 
     @Nested

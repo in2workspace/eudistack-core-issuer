@@ -42,8 +42,9 @@ public class RevocationInstructionMessageMapper {
 
     // reason is genuinely freeform human text (unlike messageId/tenantId, which are
     // identifiers) -- bounded here only against an oversized payload; control characters
-    // are stripped (not rejected) further downstream by RevocationAuditDetails.sanitizeReason,
-    // shared with the operator-triggered revocation path.
+    // are stripped (not rejected) further downstream by RevocationAuditEvents, which writes it
+    // to the audit trail, shared with the operator-triggered revocation path. The AUDIT log
+    // never carries its text (RevocationAuditDetails).
     private static final int MAX_REASON_LENGTH = 1_000;
 
     /**
