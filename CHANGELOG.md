@@ -6,14 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed (EUD-406)
+### Changed (EUD-406, version 3.19.0)
 
 - **EUD-406 — Any delivery mode for any type** (EUD-254 design 1.1 AD-9). The schema ceiling is the three modes, `email`, `ui` and `direct`, for every known type, whether bound to its holder or not; what a tenant offers is still its catalogue entry. A type bound to its holder is no longer refused `direct` with 409 `delivery_mode_not_eligible`, a tenant administrator may save `direct` for it in the catalogue, and an entry filled from its type file gets the three modes. A mode the tenant does not offer is still 409.
 - **EUD-406 — The holder key depends on the delivery mode** (EUD-254 step 12, AD-8). With `direct`, a type bound to its holder requires `holder_key`, an EC P-256 public JWK. With `email` or `ui`, `holder_key` is refused for every type, since the attestation is bound to the key the wallet proves when it redeems the offer. Both refusals are 400 `invalid_holder_key`, are audited as `InvalidRequestData` and create nothing. A `holder_key` sent with `email` or `ui` was ignored before.
 - **EUD-406 — No exempt types** (EUD-254 AD-8, ends EUD-168 AD-8). The LEARCredentialMachine types (`learcredential.machine.sd.1`, `learcredential.machine.w3c.3`) are bound to their holder like any other: by `email` or `ui` to the key of the wallet's proof, by `direct` to `holder_key`. At the Credential Endpoint the `cnf` and `mandatee.id` come only from the key proof, and a redemption without one is refused with the OID4VCI proof error. The binding invariant applies to every profile: one with `cnf_required` and no `proof_types_supported` stops the Issuer, naming the type and the field. The vendored machine profiles declare `cryptographic_binding_methods_supported` `["did:key"]` and `proof_types_supported` `jwt` `ES256`.
 - **EUD-406 — The holder key is never stored** (EUD-254 AD-10, TD-16 first version). The Issuer stops writing and reading `issuance.holder_cnf`; the column stays and a later version drops it. A row written before this version keeps its value, which is ignored.
 
-### Removed (EUD-406)
+### Removed (EUD-406, version 3.19.0)
 
 - **EUD-406 — The exemption and what depended on it**: `HolderBindingExemption`, `HolderCnfJson`, `HolderKey.fromCnf`, the `InvalidHolderKeyException` handler of the Credential Endpoint and the `credential.holder_cnf.invalid` audit event.
 
