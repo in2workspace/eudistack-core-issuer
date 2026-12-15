@@ -12,16 +12,18 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * Builds the details map for revocation audit events (conv-quality-security-gates.md §10.2).
- * Single point of PII/secret redaction (§10.3) for the attempted/success/failure events emitted
- * by {@link RevocationWorkflow} — never accepts an {@code Issuance} or raw exception, only the
- * primitive identifiers/strings that are safe to log, so a token or the attestation can't leak in.
- * The holder is not traced here: their name, email and document reach the encrypted audit store
- * through the audit events of EUD-244, not these log events (EUD-247 AC-13).
+ * Builds the details of the revocation lines of the {@code AUDIT} application log, written by
+ * {@link RevocationWorkflow} and {@link HandleRevocationInstructionWorkflow}. Single point of redaction
+ * for them, under rule SEC-23 of the security convention: application logs never carry personal data,
+ * and when in doubt nothing is written. It never accepts an {@code Issuance} or a raw exception, only
+ * identifiers that are safe to log, so a token or the attestation can't leak in.
+ * The reason is free text an operator may fill with a name or a document number, so its text is never
+ * written here: only whether one came ({@code reasonProvided}) and its length ({@code reasonLength}).
+ * The reason and the holder go only to the {@code Revocation} event of the encrypted audit trail
+ * ({@link RevocationAuditEvents}).
  */
 public final class RevocationAuditDetails {
 
-    public static final String REASON_NOT_PROVIDED = RevocationAuditEvents.REASON_NOT_PROVIDED;
     public static final int MAX_REASON_LENGTH = 280;
     public static final String ACTION_REVOKE = "REVOKE";
     public static final String RESOURCE_TYPE_CREDENTIAL = "Credential";
@@ -62,18 +64,25 @@ public final class RevocationAuditDetails {
         details.put("resourceId", issuanceId);
         details.put("action", ACTION_REVOKE);
         details.put("outcome", outcome);
-        details.put("reason", sanitizeReason(reason));
+        int reasonLength = reasonLength(reason);
+        details.put("reasonProvided", reasonLength > 0);
+        details.put("reasonLength", reasonLength);
         if (errorType != null && !errorType.isBlank()) {
             details.put("errorType", errorType);
         }
         return Map.copyOf(details);
     }
 
-    static String sanitizeReason(String reason) {
-        if (reason == null || reason.isBlank()) {
-            return REASON_NOT_PROVIDED;
+    /**
+     * Code points of the reason once sanitized and cut to {@link #MAX_REASON_LENGTH}; {@code 0} when
+     * there is none or nothing is left after sanitizing.
+     */
+    static int reasonLength(String reason) {
+        String sanitized = sanitize(reason, MAX_REASON_LENGTH);
+        if (sanitized == null || sanitized.isBlank()) {
+            return 0;
         }
-        return sanitize(reason, MAX_REASON_LENGTH);
+        return sanitized.codePointCount(0, sanitized.length());
     }
 
     /** See {@link LogSanitizer#sanitize}. */
