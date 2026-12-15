@@ -38,6 +38,7 @@ import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 
 import static es.in2.issuer.backend.shared.domain.util.Constants.TENANT_DOMAIN_CONTEXT_KEY;
+import static es.in2.issuer.backend.support.TenantRegistryStubs.powerDomainIsTenantName;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -70,7 +71,8 @@ class AccessTokenServiceImplBranchesTest {
         // The real decision point with the bundled matrix: role resolution is the matrix's recognition.
         PowerAuthorizationServiceImpl pdp = new PowerAuthorizationServiceImpl(
                 new FileAuthorizationMatrixProvider("", mock(AuditService.class)), callerProvider,
-                mock(AuditService.class), new es.in2.issuer.backend.shared.domain.spi.RecordingAuditTrail(), objectMapper);
+                mock(AuditService.class), new es.in2.issuer.backend.shared.domain.spi.RecordingAuditTrail(), objectMapper,
+                powerDomainIsTenantName(tenantRegistryService));
         service = new AccessTokenServiceImpl(objectMapper, appConfig, tenantRegistryService, callerProvider, pdp);
     }
 

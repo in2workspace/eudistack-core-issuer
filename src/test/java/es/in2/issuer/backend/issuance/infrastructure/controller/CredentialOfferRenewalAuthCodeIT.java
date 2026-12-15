@@ -26,7 +26,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
-import static es.in2.issuer.backend.shared.domain.util.Constants.SCHEMA_SUFFIX;
+import static es.in2.issuer.backend.support.TenantSchemaMigrations.SCHEMA_SUFFIX;
 import static es.in2.issuer.backend.shared.domain.util.Constants.X_TENANT_HEADER;
 import static es.in2.issuer.backend.shared.domain.util.EndpointsConstants.OID4VCI_AUTHORIZE_PATH;
 import static org.assertj.core.api.Assertions.assertThat;

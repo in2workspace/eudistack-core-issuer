@@ -7,13 +7,11 @@ import es.in2.issuer.backend.shared.domain.service.TenantCredentialProfileServic
 import es.in2.issuer.backend.shared.infrastructure.config.CredentialProfileRegistry;
 import es.in2.issuer.backend.shared.infrastructure.repository.TenantCredentialProfileRepository;
 import es.in2.issuer.backend.support.PostgresIntegrationBase;
-import org.flywaydb.core.Flyway;
+import es.in2.issuer.backend.support.TenantSchemaMigrations;
 import org.flywaydb.core.api.FlywayException;
-import org.flywaydb.core.api.configuration.FluentConfiguration;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.flyway.FlywayProperties;
-import org.springframework.boot.autoconfigure.r2dbc.R2dbcProperties;
 import reactor.util.context.Context;
 import reactor.util.context.ContextView;
 
@@ -22,7 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import static es.in2.issuer.backend.shared.domain.util.Constants.SCHEMA_SUFFIX;
+import static es.in2.issuer.backend.support.TenantSchemaMigrations.schemaOf;
 import static es.in2.issuer.backend.shared.domain.util.Constants.TENANT_DOMAIN_CONTEXT_KEY;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -32,7 +30,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * (AC-07, EC-06, EC-07, ES-08, NFR-S-169-05) against a real Postgres, driving Flyway by
  * hand rather than relying on the full application start-up.
  *
- * <p>{@link es.in2.issuer.backend.shared.infrastructure.config.TenantSchemaFlywayMigrator}
+ * <p>The SDK tenant schema migrator
  * runs as an {@code ApplicationRunner} and migrates every schema in {@code tenant_registry}
  * (seeded by {@code tenant-registry-init.sql}, which includes {@code e2e-tenant-a/b}) all the
  * way to the latest version <em>before</em> any test method gets to run -- there is no window
@@ -40,15 +38,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * therefore creates its own, unregistered tenant schema and drives Flyway itself in two steps:
  * migrate to V12 first, seed the legacy fixture, then migrate again (now applying V13).
  *
- * <p>{@code TenantAwareConnectionFactoryDecorator} sets {@code search_path} from the reactive
- * context by regex-validated tenant name alone (no {@code tenant_registry} lookup), so an
- * unregistered schema works exactly like a registered one for {@code databaseClient} and the
+ * <p>{@link TenantSchemaMigrations} also creates and grants the tenant role, and the SDK sets the
+ * role and {@code search_path} from the reactive context alone (no {@code tenant_registry}
+ * lookup), so an unregistered schema works exactly like a registered one for the
  * repository/service beans used to seed and assert.
  */
 class TenantDeliveryModesMigrationIT extends PostgresIntegrationBase {
 
     @Autowired private FlywayProperties flywayProperties;
-    @Autowired private R2dbcProperties r2dbcProperties;
     @Autowired private TenantCredentialProfileRepository repository;
     @Autowired private TenantCredentialProfileService service;
     @Autowired private CredentialProfileRegistry registry;
@@ -223,27 +220,12 @@ class TenantDeliveryModesMigrationIT extends PostgresIntegrationBase {
 
     // ---- helpers ---------------------------------------------------------------
 
-    private String schemaOf(String tenant) {
-        return tenant + SCHEMA_SUFFIX;
-    }
-
     private void createSchemaAndMigrateTo(String tenant, String targetVersion) {
-        String schema = schemaOf(tenant);
-        databaseClient.sql("CREATE SCHEMA IF NOT EXISTS \"" + schema + "\"").then().block();
-        flyway(schema).target(targetVersion).load().migrate();
+        TenantSchemaMigrations.migrate(flywayProperties, tenant, targetVersion);
     }
 
     private void migrateFully(String tenant) {
-        flyway(schemaOf(tenant)).load().migrate();
-    }
-
-    private FluentConfiguration flyway(String schema) {
-        return Flyway.configure()
-                .dataSource(flywayProperties.getUrl(), r2dbcProperties.getUsername(), r2dbcProperties.getPassword())
-                .locations("classpath:db/tenant")
-                .defaultSchema(schema)
-                .schemas(schema)
-                .table("flyway_schema_history");
+        TenantSchemaMigrations.migrate(flywayProperties, tenant, null);
     }
 
     private void seedEnabledProfile(String tenant, String configId) {

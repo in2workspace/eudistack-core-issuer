@@ -2,6 +2,7 @@ package es.in2.issuer.backend.shared.infrastructure.audit;
 
 import com.eudistack.auditoria.domain.ActorKind;
 import com.eudistack.auditoria.domain.AuditContext;
+import com.eudistack.tenancy.TenantContextKeys;
 import es.in2.issuer.backend.shared.domain.service.AccessTokenService;
 import es.in2.issuer.backend.shared.domain.service.JWTService;
 import org.junit.jupiter.api.Test;
@@ -20,7 +21,6 @@ import java.util.Collections;
 import java.util.Map;
 import java.util.Optional;
 
-import static es.in2.issuer.backend.shared.domain.util.Constants.TENANT_DOMAIN_CONTEXT_KEY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -41,7 +41,7 @@ class IssuerAuditContextResolverTest {
 
     private Mono<AuditContext> resolve(Authentication authentication) {
         return resolver.resolve(exchange, authentication)
-                .contextWrite(Context.of(TENANT_DOMAIN_CONTEXT_KEY, "sandbox"));
+                .contextWrite(Context.of(TenantContextKeys.TENANT, "sandbox"));
     }
 
     @Test

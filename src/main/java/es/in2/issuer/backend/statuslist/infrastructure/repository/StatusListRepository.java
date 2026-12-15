@@ -3,6 +3,7 @@ package es.in2.issuer.backend.statuslist.infrastructure.repository;
 import org.springframework.data.r2dbc.repository.Modifying;
 import org.springframework.data.r2dbc.repository.Query;
 import org.springframework.data.repository.reactive.ReactiveCrudRepository;
+import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Mono;
 
 import java.time.Instant;
@@ -10,6 +11,7 @@ import java.time.Instant;
 /**
  * Spring Data R2DBC repository for table: status_list
  */
+@Transactional
 public interface StatusListRepository extends ReactiveCrudRepository<StatusList, Long> {
 
     @Query("""

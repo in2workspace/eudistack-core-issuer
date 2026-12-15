@@ -5,6 +5,8 @@ import es.in2.issuer.backend.shared.domain.model.requestcontrol.StoredResponse;
 import es.in2.issuer.backend.support.PostgresIntegrationBase;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -34,8 +36,14 @@ class R2dbcIdempotencyStoreIT extends PostgresIntegrationBase {
     @Autowired
     private R2dbcIdempotencyStore store;
 
+    @Autowired
+    private DatabaseClient applicationDatabaseClient;
+
+    @Autowired
+    private TransactionalOperator transactionalOperator;
+
     private <T> Mono<T> scoped(Mono<T> mono) {
-        return mono.contextWrite(ctx -> ctx.put(TENANT_DOMAIN_CONTEXT_KEY, TENANT));
+        return transactionalOperator.transactional(mono).contextWrite(ctx -> ctx.put(TENANT_DOMAIN_CONTEXT_KEY, TENANT));
     }
 
     private static String scope() {
@@ -65,7 +73,7 @@ class R2dbcIdempotencyStoreIT extends PostgresIntegrationBase {
         scoped(store.complete(scope, acquired.ownerId(), response())).block();
 
         // Another adapter on the same database: another instance, or this one after a restart.
-        R2dbcIdempotencyStore otherInstance = new R2dbcIdempotencyStore(databaseClient);
+        R2dbcIdempotencyStore otherInstance = new R2dbcIdempotencyStore(applicationDatabaseClient);
         StepVerifier.create(claim(otherInstance, scope, "h1", now.plusSeconds(5)))
                 .assertNext(claim -> assertThat(claim).isEqualTo(new IdempotencyClaim.Replay(response())))
                 .verifyComplete();

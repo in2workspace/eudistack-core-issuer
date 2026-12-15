@@ -28,6 +28,7 @@ import es.in2.issuer.backend.statuslist.domain.util.BitstringEncoder;
 import es.in2.issuer.backend.statuslist.domain.util.factory.IssuerFactory;
 import es.in2.issuer.backend.statuslist.infrastructure.adapter.BitstringStatusListProvider;
 import es.in2.issuer.backend.shared.domain.model.dto.credential.SimpleIssuer;
+import es.in2.issuer.backend.support.PlatformDatabaseUsers;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -43,6 +44,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.util.AopTestUtils;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
@@ -63,7 +65,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
-import static es.in2.issuer.backend.shared.domain.util.Constants.SCHEMA_SUFFIX;
+import static es.in2.issuer.backend.support.TenantSchemaMigrations.SCHEMA_SUFFIX;
 import static es.in2.issuer.backend.shared.domain.util.Constants.TENANT_DOMAIN_CONTEXT_KEY;
 import static es.in2.issuer.backend.shared.domain.util.Constants.X_TENANT_HEADER;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -118,6 +120,7 @@ class RevocationControllerIT {
                            ('%s', 'Platform', 'multi_org', 'active')
                     ON CONFLICT (schema_name) DO NOTHING
                     """.formatted(TENANT, PLATFORM));
+            PlatformDatabaseUsers.create(conn);
         } catch (SQLException e) {
             throw new IllegalStateException("Failed to seed tenant_registry", e);
         }
@@ -127,8 +130,7 @@ class RevocationControllerIT {
     static void registerProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.r2dbc.url", () -> "r2dbc:postgresql://" + POSTGRES.getHost() + ":"
                 + POSTGRES.getFirstMappedPort() + "/" + POSTGRES.getDatabaseName());
-        registry.add("spring.r2dbc.username", POSTGRES::getUsername);
-        registry.add("spring.r2dbc.password", POSTGRES::getPassword);
+        PlatformDatabaseUsers.registerCredentials(registry);
         registry.add("spring.flyway.url", POSTGRES::getJdbcUrl);
         registry.add("credential.profiles.path", () -> "classpath:test-credential-profiles");
         // EUD-269: these tests send more than 30 revocations of one person within a minute, and test the
@@ -560,7 +562,7 @@ class RevocationControllerIT {
     void revoke_processWriteFails_rollsTheListBack() throws Exception {
         Issuance issuance = seedValidInList();
         String signedBefore = signedList(issuance);
-        doReturn(Mono.error(new IllegalStateException("database down"))).when(issuancePort).save(any());
+        doReturn(Mono.error(new IllegalStateException("database down"))).when(AopTestUtils.<IssuancePort>getUltimateTargetObject(issuancePort)).save(any());
 
         expectProblem(revoke(operator(), issuance), 503, "status_list_unavailable", issuance.getIssuanceId());
 

@@ -29,7 +29,6 @@ class ArchUnitTest {
             Set.of(
                     BASE_PACKAGE + ".shared.domain.util.Constants",
                     BASE_PACKAGE + ".shared.infrastructure.config.SwaggerConfig",
-                    BASE_PACKAGE + ".shared.infrastructure.config.TenantDomainWebFilter",
                     BASE_PACKAGE + ".shared.infrastructure.config.IssuerBaseUrlWebFilter",
                     // String constants are inlined by the compiler, so no class shows a dependency on them
                     BASE_PACKAGE + ".shared.domain.model.audit.AuditSource",
@@ -76,26 +75,12 @@ class ArchUnitTest {
                     BASE_PACKAGE + ".shared.domain.service.impl.TenantConfigServiceImpl",
                     BASE_PACKAGE + ".shared.domain.service.impl.TenantSigningConfigServiceImpl",
                     BASE_PACKAGE + ".shared.domain.service.impl.TenantRegistryServiceImpl",
-                    BASE_PACKAGE + ".shared.infrastructure.config.TenantSchemaFlywayMigrator",
                     // Reactive transactions (EUD-72): @Configuration whose beans (ReactiveTransactionManager,
                     // TransactionalOperator) are consumed by injection, never by a direct class reference
                     BASE_PACKAGE + ".shared.infrastructure.config.R2dbcTransactionConfiguration",
-                    // Observability: gRPC metrics export and reactive context propagation, Spring-managed
-                    // beans discovered via component scanning / @ConditionalOnProperty (no direct class references)
-                    BASE_PACKAGE + ".shared.infrastructure.config.ReactorContextPropagationConfig",
+                    // Observability: Spring-managed beans discovered via component scanning (no direct class references)
                     BASE_PACKAGE + ".shared.infrastructure.observability.CustomObservationHandler",
-                    BASE_PACKAGE + ".shared.infrastructure.config.OtlpGrpcMetricsConfig",
-                    BASE_PACKAGE + ".shared.infrastructure.config.OtlpGrpcMetricsSender",
                     BASE_PACKAGE + ".shared.infrastructure.config.MicrometerMetricsConfig",
-                    // Spring-managed bean discovered via ObjectProvider<ServerRequestObservationConvention>
-                    // in Boot's WebFluxObservationAutoConfiguration (no direct class references)
-                    BASE_PACKAGE + ".shared.infrastructure.config.TenantServerRequestObservationConvention",
-                    // OTLP log export: referenced only by class name from logback-spring.xml
-                    // (Logback instantiates it via reflection, not a Java reference) ...
-                    BASE_PACKAGE + ".shared.infrastructure.config.logging.MaskingOpenTelemetryAppender",
-                    // ... and this one is a Spring-managed bean discovered via component
-                    // scanning (no direct class references)
-                    BASE_PACKAGE + ".shared.infrastructure.config.OpenTelemetryAppenderInitializer",
                     // EUDISTACK-650 (H-05): IssuanceR2dbcAdapter implements IssuancePort and is
                     // wired by Spring DI through that interface — no direct class reference to
                     // the concrete adapter exists in source, same situation as the other
@@ -105,7 +90,7 @@ class ArchUnitTest {
                     // Spring DI through that interface, like IssuanceR2dbcAdapter above.
                     BASE_PACKAGE + ".shared.infrastructure.repository.CatalogEntryR2dbcAdapter",
                     // EUD-266: ApplicationRunner discovered by component scanning (no direct class
-                    // references), like TenantSchemaFlywayMigrator above.
+                    // references).
                     BASE_PACKAGE + ".shared.infrastructure.config.TenantCatalogConfigBackfill");
 
     // EUDISTACK-650 (H-05) scopes the hexagonal fix to Issuance only. These domain entities
@@ -274,7 +259,8 @@ class ArchUnitTest {
         String fullName = javaClass.getName();
         return !javaClass.getSimpleName().endsWith("Test")
                 && !javaClass.getSimpleName().endsWith("IT")
-                && !fullName.contains("Test$");
+                && !fullName.contains("Test$")
+                && !fullName.contains("IT$");
     }
 
     private static boolean isNotAnonymousClass(JavaClass javaClass) {

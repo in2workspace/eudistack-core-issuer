@@ -5,6 +5,7 @@ import es.in2.issuer.backend.shared.infrastructure.persistence.IssuanceEntity;
 import org.springframework.data.r2dbc.repository.Query;
 import org.springframework.data.repository.reactive.ReactiveCrudRepository;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -12,6 +13,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 @Repository
+@Transactional
 public interface IssuanceR2dbcRepository extends ReactiveCrudRepository<IssuanceEntity, UUID> {
     Flux<IssuanceEntity> findByCredentialStatusAndOrganizationIdentifier(CredentialStatusEnum credentialStatusEnum, String organizationIdentifier);
     Mono<IssuanceEntity> findByIssuanceIdAndOrganizationIdentifier(UUID issuanceId, String organizationIdentifier);

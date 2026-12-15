@@ -6,6 +6,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (EUD-383, breaking, version 3.19.0)
+
+- **EUD-383 — Tenancy by database role comes from the platform SDK** (`eudistack-sdk-bom` 0.3.0: `eudistack-tenancy-webflux-starter`). The pool connects as `eudistack_app_user`, which reads no tenant schema by itself; each transaction runs `SET LOCAL ROLE role_tenant_<tenant>` and `SET LOCAL search_path`, so a query for another tenant's schema is refused by PostgreSQL. The SDK migrator migrates every active tenant schema as `eudistack_flyway_user` and grants it to the tenant role. The Issuer's own tenant filter, connection decorator and Flyway migrator are removed.
+- **EUD-383 — Every business statement runs in a transaction.** The R2DBC adapters are `@Transactional`; the repositories are made transactional by `TransactionalR2dbcRepositoryFactoryBean`, since Spring Data R2DBC applies no transaction of its own. The tenant registry is read outside the tenant transaction.
+- **EUD-383 — Observability comes from the platform SDK** (`eudistack-observability-starter`): logging, PII masking, traces, metrics and their OTLP export. The Issuer's `logback-spring.xml` only includes `eudistack-logback-base.xml`, and its own logging, masking, metrics-export and context-propagation classes are removed.
+- **EUD-383 — Logs are JSON in every profile except `local`** (which writes text); the `json-logging` profile no longer exists. Metrics without a tenant are tagged `tenant="platform"` instead of `unknown`.
+- **EUD-383 — Tenant resolution follows the SDK.** A missing or malformed tenant is `400`, an unknown or inactive one `404`, and an unreadable tenant registry `503`; error bodies do not repeat the value received, and the answer comes before Spring Security. Every path needs a tenant except `/health/**` and `/prometheus`, the `/.well-known` metadata included. Slugs are lowercase and the filter no longer strips the `-dev`, `-stg` or `-pre` suffixes from `X-Tenant`. Without `X-Tenant`, the SDK takes the tenant from the first label of the host, which EUD-253 FR-01 does not allow; every ingress sends the header, and closing the fallback belongs to the SDK.
+- The issuance queries no longer answer `403 tenant_not_resolved` without a tenant: the SDK filter answers `400` first.
+- **EUD-383 — Spring Boot 3.5.16** (was 3.5.11), the version of the SDK: its Jackson 3 logging needs `jackson-annotations` 2.20 or later. The `netty.version` override is removed, as it would now downgrade Netty.
+
+**Deploy note (EUD-383):** before deploying this version, every environment needs:
+- the database users and tenant roles of EUD-380 (`eudistack_app_user`, `eudistack_flyway_user`, one `role_tenant_<tenant>` per tenant), and `SPRING_R2DBC_USERNAME`/`PASSWORD` and `SPRING_FLYWAY_USER`/`PASSWORD` set to them. `SPRING_FLYWAY_DEFAULT_SCHEMA` is no longer read;
+- the existing tenant schemas and their objects owned by `eudistack_flyway_user`;
+- `pg_trgm` already in `public`: the Flyway user cannot create it;
+- with auditing on, `INSERT` on `public.audit_outbox` for every tenant role and its DML for `eudistack_app_user`. No script grants them yet (audit work order): without them every issuance fails with `persistence_failed`.
+
+Building the Issuer now needs GitHub Packages credentials (`GITHUB_ACTOR` and `GITHUB_TOKEN`, or `gpr.user` and `gpr.token`) in both build modes of EUD-390, because the SDK is published there.
+
 ### Changed (EUD-390, version 3.18.0)
 
 - **EUD-390 — The Issuer compiles without the private audit starter** (DT-002 AD-12). Gradle builds in two modes, chosen by `enableAudit`: it turns on by itself with GitHub Packages credentials (`GITHUB_TOKEN` or `gpr.token`) and is forced with `-PenableAudit=true|false`. Forced on without credentials, the build fails with a message instead of falling back to the public mode.

@@ -53,7 +53,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * The 409 carries {@code Retry-After: 1}: the request in progress usually ends within seconds.
  *
  * <p>The successful response is stored before it is sent, so once the client has it a retry is answered with
- * it, never as in progress. Runs after authentication and after {@link TenantDomainWebFilter}, on the path
+ * it, never as in progress. Runs after authentication and after the SDK tenant filter, on the path
  * within the application (without the {@code /issuer} base path). Registered as a bean in
  * {@link ApiRequestControlConfig}, so the {@code @WebFluxTest} slices do not load it.
  */

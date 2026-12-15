@@ -46,10 +46,12 @@ services:
     environment:
       # --- DB ----------------------------------------------------------------
       SPRING_R2DBC_URL: r2dbc:postgresql://postgres:5432/issuer
-      SPRING_R2DBC_USERNAME: issuer
-      SPRING_R2DBC_PASSWORD: issuer
+      # The platform users and the tenant roles are not created by this file: see "Database" in README.md
+      SPRING_R2DBC_USERNAME: eudistack_app_user
+      SPRING_R2DBC_PASSWORD: ${EUDISTACK_APP_DB_PASSWORD}
       SPRING_FLYWAY_URL: jdbc:postgresql://postgres:5432/issuer
-      SPRING_FLYWAY_DEFAULT_SCHEMA: issuer
+      SPRING_FLYWAY_USER: eudistack_flyway_user
+      SPRING_FLYWAY_PASSWORD: ${EUDISTACK_FLYWAY_DB_PASSWORD}
 
       # --- Mail (AWS SES SMTP) -----------------------------------------------
       SMTP_HOST: email-smtp.eu-west-1.amazonaws.com

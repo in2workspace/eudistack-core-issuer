@@ -1,5 +1,6 @@
 package es.in2.issuer.backend.oidc4vci.infrastructure.controller;
 
+import es.in2.issuer.backend.support.PlatformDatabaseUsers;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -15,7 +16,7 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 
-import static es.in2.issuer.backend.shared.domain.util.Constants.SCHEMA_SUFFIX;
+import static es.in2.issuer.backend.support.TenantSchemaMigrations.SCHEMA_SUFFIX;
 import static es.in2.issuer.backend.shared.domain.util.Constants.X_TENANT_HEADER;
 import static es.in2.issuer.backend.shared.domain.util.EndpointsConstants.CREDENTIAL_ISSUER_METADATA_WELL_KNOWN_PATH;
 
@@ -52,8 +53,7 @@ class CredentialIssuerMetadataClaimsWireFormatIT {
         registry.add("spring.r2dbc.url", () ->
                 "r2dbc:postgresql://" + POSTGRES.getHost() + ":" + POSTGRES.getFirstMappedPort()
                         + "/" + POSTGRES.getDatabaseName());
-        registry.add("spring.r2dbc.username", POSTGRES::getUsername);
-        registry.add("spring.r2dbc.password", POSTGRES::getPassword);
+        PlatformDatabaseUsers.registerCredentials(registry);
         registry.add("spring.flyway.url", POSTGRES::getJdbcUrl);
         registry.add("credential.profiles.path", () -> "classpath:it-value-map-profiles");
     }
@@ -77,6 +77,7 @@ class CredentialIssuerMetadataClaimsWireFormatIT {
                     VALUES ('%s', 'Label Test Tenant', 'multi_org', 'active')
                     ON CONFLICT (schema_name) DO NOTHING
                     """.formatted(TENANT));
+            PlatformDatabaseUsers.create(conn);
         } catch (SQLException e) {
             throw new IllegalStateException("Failed to seed tenant_registry for IT", e);
         }

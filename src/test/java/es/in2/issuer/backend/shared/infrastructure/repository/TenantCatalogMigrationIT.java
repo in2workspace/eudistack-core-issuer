@@ -7,7 +7,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.flyway.FlywayProperties;
-import org.springframework.boot.autoconfigure.r2dbc.R2dbcProperties;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import reactor.core.publisher.Mono;
@@ -31,7 +30,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class TenantCatalogMigrationIT extends PostgresIntegrationBase {
 
     @Autowired private FlywayProperties flywayProperties;
-    @Autowired private R2dbcProperties r2dbcProperties;
 
     @Test
     void migration_addsEntryConfigColumns_withFillableDefaults() {
@@ -304,7 +302,7 @@ class TenantCatalogMigrationIT extends PostgresIntegrationBase {
     // ---- helpers ---------------------------------------------------------------
 
     private void migrate(String tenant, String targetVersion) {
-        TenantSchemaMigrations.migrate(flywayProperties, r2dbcProperties, tenant, targetVersion);
+        TenantSchemaMigrations.migrate(flywayProperties, tenant, targetVersion);
     }
 
     private static String table(String tenant) {

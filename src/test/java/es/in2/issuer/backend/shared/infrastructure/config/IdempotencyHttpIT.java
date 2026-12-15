@@ -30,7 +30,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static es.in2.issuer.backend.shared.domain.util.Constants.SCHEMA_SUFFIX;
+import static es.in2.issuer.backend.support.TenantSchemaMigrations.SCHEMA_SUFFIX;
 import static es.in2.issuer.backend.shared.domain.util.Constants.X_TENANT_HEADER;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -177,11 +177,7 @@ class IdempotencyHttpIT extends PostgresIntegrationBase {
         try (ConfigurableApplicationContext otherInstance = new SpringApplicationBuilder(IssuerApiApplication.class)
                 .web(WebApplicationType.REACTIVE)
                 // Arguments, not default properties: the application's own configuration would override those.
-                .run("--server.port=0",
-                        "--spring.r2dbc.url=" + postgresR2dbcUrl(),
-                        "--spring.r2dbc.username=" + postgresUsername(),
-                        "--spring.r2dbc.password=" + postgresPassword(),
-                        "--spring.flyway.url=" + postgresJdbcUrl())) {
+                .run(withDatabaseArguments("--server.port=0"))) {
             int otherPort = ((WebServerApplicationContext) otherInstance).getWebServer().getPort();
             WebTestClient otherClient = WebTestClient.bindToServer()
                     .baseUrl("http://localhost:" + otherPort + "/issuer")

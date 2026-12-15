@@ -54,7 +54,9 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.reactive.WebFluxTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Bean;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -63,6 +65,7 @@ import org.springframework.web.server.ResponseStatusException;
 import org.springframework.security.authentication.ReactiveAuthenticationManager;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.reactive.server.WebTestClient;
+import org.springframework.web.server.WebFilter;
 import reactor.core.publisher.Mono;
 
 import java.time.Instant;
@@ -70,6 +73,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static es.in2.issuer.backend.shared.domain.util.Constants.X_TENANT_HEADER;
+import static es.in2.issuer.backend.shared.domain.util.Constants.TENANT_DOMAIN_CONTEXT_KEY;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -84,13 +88,32 @@ import static org.springframework.security.test.web.reactive.server.SecurityMock
 @WithMockUser
 @MockitoBean(types = ReactiveAuthenticationManager.class)
 @WebFluxTest(IssuanceController.class)
-@Import({IssuanceExceptionHandler.class, IssuanceHttpEnvelopeMapper.class})
+@Import({IssuanceExceptionHandler.class, IssuanceHttpEnvelopeMapper.class,
+        IssuanceControllerTest.TenantOfTheRequest.class})
 class IssuanceControllerTest {
 
     private static final String ISSUANCES_PATH = "/api/v1/issuances";
     private static final String TENANT = "tenant-a";
     private static final String BEARER_TOKEN = "Bearer operator-access-token";
     private static final String PUBLIC_ISSUER_BASE_URL = "https://issuer.example.com";
+
+    /**
+     * Stands in for the SDK tenant filter, which the WebFlux slice does not load ({@code TenantRoleIsolationIT}
+     * covers it): the tenant of {@code X-Tenant} travels in the Reactor context, and without the header there is none.
+     */
+    @TestConfiguration
+    static class TenantOfTheRequest {
+
+        @Bean
+        WebFilter tenantOfTheRequestFilter() {
+            return (exchange, chain) -> {
+                String tenant = exchange.getRequest().getHeaders().getFirst(X_TENANT_HEADER);
+                return tenant == null
+                        ? chain.filter(exchange)
+                        : chain.filter(exchange).contextWrite(context -> context.put(TENANT_DOMAIN_CONTEXT_KEY, tenant));
+            };
+        }
+    }
 
     @Autowired
     private WebTestClient webTestClient;
@@ -138,10 +161,9 @@ class IssuanceControllerTest {
     @MockitoBean
     private CredentialOfferRenewalWorkflow credentialOfferRenewalWorkflow;
 
-    /** Every request carries the tenant header, which the tenant filter of the slice resolves (ES-07 needs it). */
+    /** Every request carries the tenant header (ES-07 removes it). */
     @BeforeEach
     void inATenant() {
-        when(tenantRegistryService.getActiveTenantSchemas()).thenReturn(Mono.just(List.of(TENANT)));
         when(tenantRegistryService.getPowerDomain(TENANT)).thenReturn(Mono.just(TENANT));
         webTestClient =webTestClient.mutate().defaultHeader(X_TENANT_HEADER, TENANT).build();
     }

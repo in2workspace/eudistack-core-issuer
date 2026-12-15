@@ -16,7 +16,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.flyway.FlywayProperties;
-import org.springframework.boot.autoconfigure.r2dbc.R2dbcProperties;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import reactor.core.publisher.Mono;
@@ -57,9 +56,8 @@ class AttestationCatalogConcurrencyIT extends PostgresIntegrationBase {
     @Autowired private CredentialIssuerMetadataService metadataService;
 
     @BeforeAll
-    static void migrateTenantSchema(@Autowired FlywayProperties flywayProperties,
-                                    @Autowired R2dbcProperties r2dbcProperties) {
-        TenantSchemaMigrations.migrate(flywayProperties, r2dbcProperties, TENANT, null);
+    static void migrateTenantSchema(@Autowired FlywayProperties flywayProperties) {
+        TenantSchemaMigrations.migrate(flywayProperties, TENANT, null);
     }
 
     @BeforeEach

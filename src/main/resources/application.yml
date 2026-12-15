@@ -18,27 +18,25 @@ spring:
       - ${EMAIL_BRANDING_PATH:classpath:email-branding.yaml}
   codec:
     max-in-memory-size: ${SPRING_CODEC_MAX_IN_MEMORY_SIZE:256KB}
-  reactor:
-    context-propagation: auto
   # Mounts all WebFlux handlers under this prefix AND is read by
   # IssuerBaseUrlWebFilter to build public URLs (single source of truth).
   # AWS ALB + CloudFront do not inject X-Forwarded-Prefix, so we rely on
   # this property instead. Override via APP_CONTEXT_PATH.
   webflux:
     base-path: ${APP_CONTEXT_PATH:/issuer}
+  # The pool connects as eudistack_app_user: every business statement runs under the role of its tenant (EUD-380)
   r2dbc:
     url: ${SPRING_R2DBC_URL:r2dbc:postgresql://localhost:5432/issuer}
     username: ${SPRING_R2DBC_USERNAME}
     password: ${SPRING_R2DBC_PASSWORD}
+  # The SDK migrator migrates each active tenant schema as eudistack_flyway_user and grants it to the tenant role.
+  # Spring Boot's own Flyway stays off: it would migrate public with the tenant migrations.
   flyway:
-    # Disabled: TenantSchemaFlywayMigrator runs migrations for `public` + all
-    # tenant schemas using R2DBC credentials. Spring Boot's auto-configured
-    # flywayInitializer would need its own JDBC user/password and would also
-    # double-migrate `public`.
     enabled: false
     url: ${SPRING_FLYWAY_URL:jdbc:postgresql://localhost:5432/issuer}
-    locations: classpath:db/migration
-    default-schema: ${SPRING_FLYWAY_DEFAULT_SCHEMA:public}
+    user: ${SPRING_FLYWAY_USER}
+    password: ${SPRING_FLYWAY_PASSWORD}
+    locations: classpath:db/tenant
     baseline-on-migrate: true
   mail:
     host: ${SMTP_HOST:localhost}
@@ -70,9 +68,18 @@ email-branding:
   # and local-env/compose.yaml (platform-dev) for local; startup fails if it is missing.
   assets-base-url: ${EMAIL_ASSETS_BASE_URL:}
 
+# Platform SDK (EUD-383): tenant from X-Tenant, schema <tenant>_issuer
+eudistack:
+  tenancy:
+    schema-suffix: _issuer
+    # Only the operational paths: the metadata under /.well-known belongs to a tenant
+    exclude-paths:
+      - /health/**
+      - /prometheus
+
 # Logging
 logging:
-  # The console pattern (service name, traceId, spanId, tenant) and the PII masking live in logback-spring.xml
+  # Console format, trace and tenant fields and the PII masking come from the SDK (logback-spring.xml)
   level:
     org.springframework.security: ${LOGGING_LEVEL_ORG_SPRINGFRAMEWORK_SECURITY:INFO}
     es.in2.issuer: ${LOGGING_LEVEL_ES_IN2_ISSUER:INFO}
@@ -83,9 +90,6 @@ management:
     access:
       default: none
     web:
-      exposure:
-        include: health, prometheus
-      base-path: /
       path-mapping:
         health: health
         prometheus: prometheus
@@ -110,58 +114,18 @@ management:
       enabled: true
     readinessstate:
       enabled: true
-  tracing:
-    sampling:
-      probability: ${OTEL_SAMPLING_PROBABILITY:1.0}
-    propagation:
-      type: w3c
   observations:
     key-values:
       service: ${spring.application.name}
-  # OTLP/gRPC export to the OTel Collector → OpenObserve. Exports default off:
-  # local runs and tests must not try to export.
-  otlp:
-    metrics:
-      export:
-        enabled: ${MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED:false}
-        url: ${OTEL_COLLECTOR_GRPC_URL:http://127.0.0.1:4317}
-        step: 5s
-        resource-attributes:
-          service.name: ${spring.application.name}
-    tracing:
-      transport: grpc
-      endpoint: ${OTEL_COLLECTOR_GRPC_URL:http://127.0.0.1:4317}
-      export:
-        enabled: ${MANAGEMENT_OTLP_TRACING_EXPORT_ENABLED:false}
-    logging:
-      # INFO and above only (threshold of the OTLP appender in logback-spring.xml)
-      endpoint: ${OTEL_COLLECTOR_GRPC_URL:http://127.0.0.1:4317}
-      transport: ${MANAGEMENT_OTLP_LOGGING_TRANSPORT:grpc}
-      export:
-        enabled: ${MANAGEMENT_OTLP_LOGGING_EXPORT_ENABLED:false}
+  # OTLP export, sampling, propagation and the common meters come from the SDK (OTEL_COLLECTOR_GRPC_URL,
+  # MANAGEMENT_OTLP_<TRACING|METRICS|LOGGING>_EXPORT_ENABLED)
   metrics:
     enable:
-      all: true
       spring.security.filterchains: false
-      jvm.buffer: false
-      jvm.classes: false
-      jvm.compilation: false
-      jvm.gc.memory.promoted: false
-      jvm.gc.memory.allocated: false
-      jvm.gc.max.data.size: false
-      jvm.gc.live.data.size: false
-      jvm.gc.overhead: false
-      tasks.scheduled.execution.active: false
     distribution:
       percentiles-histogram:
         issuance.duration: true
         oid4vci.token: true
-      percentiles:
-        http.server.requests: [0.5, 0.95, 0.99]
-      minimum-expected-value:
-        http.server.requests: 10ms
-      maximum-expected-value:
-        http.server.requests: 5s
 
 # OpenAPI / Swagger
 springdoc:

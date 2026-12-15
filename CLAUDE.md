@@ -18,7 +18,7 @@ Repo group: `com.eudistack` · current version: see `build.gradle`.
 ## Tech stack
 
 - **Java 25** (Gradle toolchain)
-- **Spring Boot 3.5.11** + WebFlux (reactive)
+- **Spring Boot 3.5.16** + WebFlux (reactive)
 - **R2DBC** + PostgreSQL (schema-per-tenant)
 - **Flyway** for migrations
 - **Nimbus JOSE+JWT** + BouncyCastle for crypto
@@ -48,8 +48,9 @@ Strict rules in `../eudistack-platform-dev/.claude/rules/hexagonal-discipline.md
 
 ## Multi-tenancy
 
-- Tenant resolved from the `X-Tenant` header by `TenantDomainWebFilter` and stored under the `tenantDomain` key in the Reactor `Context` (never `ThreadLocal`).
-- One PostgreSQL schema per tenant; `TenantAwareConnectionFactoryDecorator` issues `SET search_path TO <tenant><suffix>, public` when a connection is borrowed (no explicit reset on release — connections are short-lived and re-set per borrow).
+- Tenancy comes from the platform SDK (`eudistack-tenancy-webflux-starter`, EUD-383): its `TenantDomainWebFilter` resolves the tenant from `X-Tenant` and stores it under the `tenantDomain` key in the Reactor `Context` (never `ThreadLocal`).
+- One PostgreSQL schema per tenant (`<tenant>_issuer`). The pool connects as `eudistack_app_user`; each transaction runs `SET LOCAL ROLE role_tenant_<tenant>` and `SET LOCAL search_path`. Outside a transaction no business table is readable, so R2DBC adapters and repositories are `@Transactional`.
+- Migrations: the SDK migrator migrates each active tenant schema as `eudistack_flyway_user` and grants it to the tenant role.
 - See `../eudistack-platform-dev/.claude/rules/tenant-isolation.md`.
 
 ## Common commands

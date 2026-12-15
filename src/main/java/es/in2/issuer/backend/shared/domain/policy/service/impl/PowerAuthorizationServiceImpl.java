@@ -23,6 +23,7 @@ import es.in2.issuer.backend.shared.domain.policy.IssuanceAuthorization;
 import es.in2.issuer.backend.shared.domain.policy.RecognizedCaller;
 import es.in2.issuer.backend.shared.domain.policy.service.PowerAuthorizationService;
 import es.in2.issuer.backend.shared.domain.service.AuditService;
+import es.in2.issuer.backend.shared.domain.service.TenantRegistryService;
 import es.in2.issuer.backend.shared.domain.spi.AuditTrailPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -37,7 +38,6 @@ import java.util.Optional;
 import java.util.Objects;
 
 import static es.in2.issuer.backend.shared.domain.util.Constants.PLATFORM_TENANT;
-import static es.in2.issuer.backend.shared.domain.util.Constants.POWER_DOMAIN_CONTEXT_KEY;
 import static es.in2.issuer.backend.shared.domain.util.Constants.TENANT_DOMAIN_CONTEXT_KEY;
 
 /**
@@ -70,6 +70,7 @@ public class PowerAuthorizationServiceImpl implements PowerAuthorizationService 
     private final AuditService auditService;
     private final AuditTrailPort auditTrail;
     private final ObjectMapper objectMapper;
+    private final TenantRegistryService tenantRegistryService;
 
     @Override
     public Mono<RecognizedCaller> recognize(Caller caller) {
@@ -455,20 +456,22 @@ public class PowerAuthorizationServiceImpl implements PowerAuthorizationService 
     }
 
     /**
-     * The tenant of the request, set from {@code X-Tenant} by {@code TenantDomainWebFilter} (FR-01), with the
-     * power domain the filter resolved for it -- null when absent, which reads as the tenant name.
+     * The tenant of the request, set from {@code X-Tenant} by the tenant filter (FR-01), with the power domain
+     * the registry holds for it. Read here rather than in the filter: the platform SDK's filter only resolves the
+     * tenant, and the power domain belongs to the decision, not to tenancy.
      */
-    private static Mono<RequestTenant> requestTenant() {
+    private Mono<RequestTenant> requestTenant() {
         return Mono.deferContextual(ctx -> {
             String tenant = ctx.getOrDefault(TENANT_DOMAIN_CONTEXT_KEY, null);
             if (tenant == null || tenant.isBlank()) {
                 return Mono.error(new TenantMismatchException("Tenant context is required (missing X-Tenant header)"));
             }
-            return Mono.just(new RequestTenant(tenant, ctx.getOrDefault(POWER_DOMAIN_CONTEXT_KEY, null)));
+            return tenantRegistryService.getPowerDomain(tenant)
+                    .map(powerDomain -> new RequestTenant(tenant, powerDomain));
         });
     }
 
-    /** The request's tenant and the power domain configured for it (null: the tenant name). */
+    /** The request's tenant and the power domain configured for it (the tenant name when unset). */
     private record RequestTenant(String tenant, String powerDomain) {
     }
 

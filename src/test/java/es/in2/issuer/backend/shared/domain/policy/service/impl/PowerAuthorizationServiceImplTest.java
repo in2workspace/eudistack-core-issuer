@@ -17,12 +17,14 @@ import es.in2.issuer.backend.shared.domain.policy.Caller;
 import es.in2.issuer.backend.shared.domain.policy.IssuanceAuthorization;
 import es.in2.issuer.backend.shared.domain.policy.RecognizedCaller;
 import es.in2.issuer.backend.shared.domain.service.AuditService;
+import es.in2.issuer.backend.shared.domain.service.TenantRegistryService;
 import es.in2.issuer.backend.shared.domain.model.audit.AuditEntry;
 import es.in2.issuer.backend.shared.domain.model.audit.AuditEventType;
 import es.in2.issuer.backend.shared.domain.model.audit.AuditResult;
 import es.in2.issuer.backend.shared.domain.spi.RecordingAuditTrail;
 import es.in2.issuer.backend.shared.infrastructure.config.FileAuthorizationMatrixProvider;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -44,10 +46,11 @@ import static es.in2.issuer.backend.shared.domain.policy.service.PowerAuthorizat
 import static es.in2.issuer.backend.shared.domain.policy.service.PowerAuthorizationService.QUERY_FROM_SYSTEM;
 import static es.in2.issuer.backend.shared.domain.policy.service.PowerAuthorizationService.REVOKE;
 import static es.in2.issuer.backend.shared.domain.policy.service.PowerAuthorizationService.WITHDRAW;
-import static es.in2.issuer.backend.shared.domain.util.Constants.POWER_DOMAIN_CONTEXT_KEY;
 import static es.in2.issuer.backend.shared.domain.util.Constants.TENANT_DOMAIN_CONTEXT_KEY;
+import static es.in2.issuer.backend.support.TenantRegistryStubs.powerDomainIsTenantName;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
@@ -74,14 +77,16 @@ class PowerAuthorizationServiceImplTest {
     private CallerProvider callerProvider;
     private AuditService auditService;
     private final RecordingAuditTrail auditTrail = new RecordingAuditTrail();
+    private TenantRegistryService tenantRegistryService;
     private PowerAuthorizationServiceImpl service;
 
     @BeforeEach
     void setUp() {
         callerProvider = mock(CallerProvider.class);
         auditService = mock(AuditService.class);
+        tenantRegistryService = powerDomainIsTenantName(mock(TenantRegistryService.class));
         service = new PowerAuthorizationServiceImpl(new FileAuthorizationMatrixProvider("", mock(AuditService.class)),
-                callerProvider, auditService, auditTrail, objectMapper);
+                callerProvider, auditService, auditTrail, objectMapper, tenantRegistryService);
     }
 
     // --- helpers ---
@@ -882,7 +887,8 @@ class PowerAuthorizationServiceImplTest {
         }
 
         private <T> Mono<T> inTenantWithPowerDomain(Mono<T> mono, String tenant, String powerDomain) {
-            return mono.contextWrite(ctx -> ctx.put(TENANT_DOMAIN_CONTEXT_KEY, tenant).put(POWER_DOMAIN_CONTEXT_KEY, powerDomain));
+            when(tenantRegistryService.getPowerDomain(tenant)).thenReturn(Mono.just(powerDomain));
+            return inTenant(mono, tenant);
         }
 
         private Mono<IssuanceAuthorization> issueInDome(Caller caller, String credentialType, JsonNode payload) {
@@ -1008,6 +1014,65 @@ class PowerAuthorizationServiceImplTest {
             StepVerifier.create(inTenantWithPowerDomain(service.recognize(caller(ORG, TENANT, TENANT_ADMIN)), TENANT, " "))
                     .assertNext(r -> assertThat(r.powerDomain()).isEqualTo(TENANT))
                     .verifyComplete();
+        }
+    }
+
+    @Nested
+    @DisplayName("Power domain read from the tenant registry")
+    class PowerDomainFromRegistry {
+
+        private static final String DOME_TENANT = "dome-dev2";
+        private static final String DOME = "DOME";
+
+        @Test
+        @DisplayName("recognize uses the power domain the registry holds for the request's tenant")
+        void recognize_tenantWithPowerDomainInRegistry_recognizesWithThatDomain() {
+            // Arrange
+            when(tenantRegistryService.getPowerDomain(DOME_TENANT)).thenReturn(Mono.just(DOME));
+            Caller domeTenantAdmin = caller(ORG, DOME_TENANT, power("organization", DOME, "Onboarding", "Execute"));
+
+            // Act
+            Mono<RecognizedCaller> result = inTenant(service.recognize(domeTenantAdmin), DOME_TENANT);
+
+            // Assert
+            StepVerifier.create(result)
+                    .assertNext(recognized -> {
+                        assertThat(recognized.powerDomain()).isEqualTo(DOME);
+                        assertThat(recognized.userType()).isEqualTo(RecognizedCaller.TENANT_ADMIN);
+                    })
+                    .verifyComplete();
+            verify(tenantRegistryService).getPowerDomain(DOME_TENANT);
+        }
+
+        @Test
+        @DisplayName("authorize fails without auditing a decision when the registry cannot be read")
+        void authorize_registryUnavailable_propagatesErrorWithoutAuditingADecision() {
+            // Arrange
+            IllegalStateException registryDown = new IllegalStateException("tenant registry unavailable");
+            when(tenantRegistryService.getPowerDomain(TENANT)).thenReturn(Mono.error(registryDown));
+
+            // Act
+            Mono<AuthorizationDecision> result =
+                    inTenant(service.authorize(QUERY, caller(ORG, TENANT, TENANT_ADMIN), null, null), TENANT);
+
+            // Assert
+            StepVerifier.create(result)
+                    .verifyErrorSatisfies(error -> assertThat(error).isSameAs(registryDown));
+            verifyNoInteractions(auditService);
+        }
+
+        @Test
+        @DisplayName("recognize fails closed without reading the registry when the request has no tenant")
+        void recognize_noTenantInContext_failsWithoutReadingRegistry() {
+            // Arrange
+            Caller tenantAdmin = caller(ORG, TENANT, TENANT_ADMIN);
+
+            // Act
+            Mono<RecognizedCaller> result = service.recognize(tenantAdmin);
+
+            // Assert
+            StepVerifier.create(result).verifyError(TenantMismatchException.class);
+            verify(tenantRegistryService, never()).getPowerDomain(anyString());
         }
     }
 

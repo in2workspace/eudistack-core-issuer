@@ -3,10 +3,12 @@ package es.in2.issuer.backend.issuance.infrastructure.controller;
 import es.in2.issuer.backend.shared.domain.model.entities.Issuance;
 import es.in2.issuer.backend.shared.domain.model.enums.CredentialStatusEnum;
 import es.in2.issuer.backend.shared.domain.spi.IssuancePort;
+import es.in2.issuer.backend.support.AuditOutboxDatabase;
 import es.in2.issuer.backend.support.PostgresIntegrationBase;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationHandler;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,6 +46,11 @@ import static org.awaitility.Awaitility.await;
  */
 @TestPropertySource(properties = {"auditoria.publisher.enabled=true", "auditoria.dispatcher.enabled=false"})
 class AuditOutboxFlowIT extends PostgresIntegrationBase {
+
+    @BeforeAll
+    static void createAuditOutbox() {
+        AuditOutboxDatabase.create(databaseClient);
+    }
 
     private static final String TENANT = "e2e-tenant-a";
     private static final String ORGANIZATION = "org-of-the-audit-flow-it";
