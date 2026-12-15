@@ -35,7 +35,6 @@ import es.in2.issuer.backend.shared.domain.model.dto.credential.CredentialStatus
 import es.in2.issuer.backend.shared.domain.model.dto.credential.profile.CredentialProfile;
 import es.in2.issuer.backend.shared.domain.model.entities.Issuance;
 import es.in2.issuer.backend.oidc4vci.domain.exception.CredentialRequestDeniedException;
-import es.in2.issuer.backend.issuance.domain.exception.InvalidHolderKeyException;
 import es.in2.issuer.backend.shared.domain.model.enums.CredentialStatusEnum;
 import es.in2.issuer.backend.shared.domain.service.AuditService;
 import es.in2.issuer.backend.shared.domain.service.CredentialIssuedLogger;
@@ -94,9 +93,8 @@ class Oid4VciCredentialWorkflowImplTest {
     private static final String ISSUANCE_ID = ISSUANCE_UUID.toString();
     private static final String CREDENTIAL_TYPE = "learcredential.employee.w3c.4";
     private static final String CREDENTIAL_DATA_SET = "{\"type\":[\"VerifiableCredential\",\"learcredential.employee.w3c.4\"]}";
-    // AD-8 exempt family (HolderBindingExemption): the only credential types whose persisted
-    // holder_cnf may be read back with no key proof (F5).
-    private static final String EXEMPT_CREDENTIAL_TYPE = "learcredential.machine.w3c.3";
+    // A machine type: since EUD-406 (EUD-254 AD-8) it is bound to the key proof like any other.
+    private static final String MACHINE_CREDENTIAL_TYPE = "learcredential.machine.w3c.3";
     // A real P-256 public point (same fixture as HolderKeyTest): TD-13's readValidated pass runs
     // this through Nimbus, which validates x/y are actually on the declared curve, so a placeholder
     // string is not a valid fixture here.
@@ -139,7 +137,6 @@ class Oid4VciCredentialWorkflowImplTest {
                 notificationCacheStore,
                 credentialIssuedLogger,
                 holderDidFallbackAuditor,
-                auditService,
                 auditTrail,
                 new IssuanceCompletionRecorder(auditTrail, signingConfigService, certificateService),
                 passThroughTransactions()
@@ -1083,181 +1080,21 @@ class Oid4VciCredentialWorkflowImplTest {
     }
 
     /**
-     * EUD-168 AD-8. A credential type exempt from ADR-110 publishes no proof_types_supported, so the
-     * wallet sends no key proof and the Credential Endpoint has no binding to extract -- yet its
-     * profile still requires a cnf. The holder key persisted with the issuance request is what makes
-     * the wallet delivery modes work at all for those types; without it, signing fails with
-     * "Missing cnf (expected kid/jwk/x5c)".
+     * EUD-406 AC-01, AC-02, EC-01 and EC-03 (EUD-254 AD-8). A machine offered by {@code ui} or
+     * {@code email} is bound to the key the wallet proves: its cnf and its {@code mandatee.id} come from
+     * the proof, whatever the request carried. A row written before the deploy is read the same way,
+     * since the issuer no longer maps {@code holder_cnf}.
      */
     @SuppressWarnings("unchecked")
     @Test
-    void createCredentialResponse_noKeyProof_shouldSignWithTheCnfPersistedOnTheIssuance() {
+    void createCredentialResponse_machineWithKeyProof_isBoundToTheKeyOfTheProof() {
         Issuance issuance = buildProcedure(JWT_VC_JSON);
-        issuance.setCredentialType(EXEMPT_CREDENTIAL_TYPE);
-        issuance.setHolderCnf("{\"jwk\":{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"" + VALID_EC_X + "\",\"y\":\"" + VALID_EC_Y + "\"}}");
-        CredentialProfile profile = CredentialProfile.builder()
-                .credentialConfigurationId(EXEMPT_CREDENTIAL_TYPE)
-                .format(JWT_VC_JSON)
-                .cnfRequired(true)
-                .issuerType(CredentialProfile.IssuerType.SIMPLE)
-                .credentialDefinition(CredentialProfile.CredentialDefinition.builder()
-                        .type(java.util.List.of("VerifiableCredential", EXEMPT_CREDENTIAL_TYPE))
-                        .build())
-                .build();
-        CredentialIssuerMetadata metadata = buildMetadata(null, EXEMPT_CREDENTIAL_TYPE);
-        CredentialRequest request = CredentialRequest.builder()
-                .credentialConfigurationId(EXEMPT_CREDENTIAL_TYPE)
-                .format(JWT_VC_JSON)
-                .build();
-        AccessTokenContext context = AccessTokenContext.builder()
-                .rawToken(RAW_TOKEN)
-                .issuanceId(ISSUANCE_ID)
-                .build();
-
-        when(issuanceService.getIssuanceById(ISSUANCE_ID)).thenReturn(Mono.just(issuance));
-        when(credentialIssuerMetadataService.getCredentialIssuerMetadata(PUBLIC_BASE_URL)).thenReturn(Mono.just(metadata));
-        when(credentialProfileRegistry.getByConfigurationId(EXEMPT_CREDENTIAL_TYPE)).thenReturn(profile);
-
-        StepVerifier.create(workflow.createCredentialResponse(PROCESS_ID, request, context, PUBLIC_BASE_URL))
-                .assertNext(resp -> assertThat(resp.credentials()).isNotEmpty())
-                .verifyComplete();
-
-        ArgumentCaptor<Map<String, Object>> cnfCaptor = ArgumentCaptor.forClass(Map.class);
-        verify(credentialSignerWorkflow).signCredential(any(), any(), any(), any(),
-                cnfCaptor.capture(), any(), any());
-        assertThat(cnfCaptor.getValue()).containsOnlyKeys("jwk");
-        assertThat((Map<String, Object>) cnfCaptor.getValue().get("jwk")).containsEntry("crv", "P-256");
-
-        verify(proofValidationService, never()).verifyProof(any(), any(), any());
-
-        // F2: with no proof to supply a subjectId, the holder DID is derived from the persisted
-        // cnf.jwk instead, so cnf and mandatee.id agree on the same key pair.
-        verify(genericCredentialBuilder).bindHolderDid(any(), argThat(did -> did.startsWith("did:")));
-    }
-
-    /**
-     * TD-13 (2026-09-03, supersedes the TD-09 re-verification this test used to cover). Before
-     * TD-13, {@code holder_cnf} was read back verbatim from the persisted column with no
-     * {@code HolderKey.fromJson} pass in between -- a value {@link
-     * es.in2.issuer.backend.shared.domain.util.DidKeyDerivation} could not base64url-decode reached
-     * that class and hit its own exception fallback (a random {@code urn:uuid}), which this test used
-     * to assert as the expected outcome. {@code resolveCnf} now re-validates through
-     * {@code HolderCnfJson.readValidated} (same canonicalization pass a caller-supplied
-     * {@code holder_key} goes through at issuance time), so a malformed persisted value now fails
-     * closed here -- before {@code DidKeyDerivation} is ever reached -- instead of silently producing
-     * a fallback identifier. {@code HolderDidFallbackAuditor}'s own fallback logic is unchanged and
-     * still covered by {@code HolderDidFallbackAuditorTest}; it is simply unreachable from this path
-     * now that its input is guaranteed well-formed whenever this method returns at all.
-     *
-     * <p>TD-14 (2026-09-03): the old {@code credential.holder_did.derivation_fallback} audit event
-     * this scenario used to trigger is unreachable for the same reason -- replaced by a new
-     * {@code credential.holder_cnf.invalid} event emitted at the point {@code resolveCnf} itself
-     * catches the validation failure, so the condition stays correlatable by {@code issuanceId}
-     * even though the failure now happens earlier.
-     */
-    @Test
-    void createCredentialResponse_noKeyProof_malformedPersistedCnf_failsClosedBeforeDerivation() {
-        Issuance issuance = buildProcedure(JWT_VC_JSON);
-        issuance.setCredentialType(EXEMPT_CREDENTIAL_TYPE);
-        issuance.setHolderCnf("{\"jwk\":{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"!!!not-base64url!!!\",\"y\":\"y-coord\"}}");
-        CredentialProfile profile = CredentialProfile.builder()
-                .credentialConfigurationId(EXEMPT_CREDENTIAL_TYPE)
-                .format(JWT_VC_JSON)
-                .cnfRequired(true)
-                .issuerType(CredentialProfile.IssuerType.SIMPLE)
-                .credentialDefinition(CredentialProfile.CredentialDefinition.builder()
-                        .type(java.util.List.of("VerifiableCredential", EXEMPT_CREDENTIAL_TYPE))
-                        .build())
-                .build();
-        CredentialIssuerMetadata metadata = buildMetadata(null, EXEMPT_CREDENTIAL_TYPE);
-        CredentialRequest request = CredentialRequest.builder()
-                .credentialConfigurationId(EXEMPT_CREDENTIAL_TYPE)
-                .format(JWT_VC_JSON)
-                .build();
-        AccessTokenContext context = AccessTokenContext.builder()
-                .rawToken(RAW_TOKEN)
-                .issuanceId(ISSUANCE_ID)
-                .build();
-
-        when(issuanceService.getIssuanceById(ISSUANCE_ID)).thenReturn(Mono.just(issuance));
-        when(credentialIssuerMetadataService.getCredentialIssuerMetadata(PUBLIC_BASE_URL)).thenReturn(Mono.just(metadata));
-        when(credentialProfileRegistry.getByConfigurationId(EXEMPT_CREDENTIAL_TYPE)).thenReturn(profile);
-
-        StepVerifier.create(workflow.createCredentialResponse(PROCESS_ID, request, context, PUBLIC_BASE_URL))
-                .expectError(InvalidHolderKeyException.class)
-                .verify();
-
-        verify(genericCredentialBuilder, never()).bindHolderDid(any(), any());
-        verify(credentialSignerWorkflow, never()).signCredential(any(), any(), any(), any(), any(), any(), any());
-        verify(auditService, never()).auditFailure(eq("credential.holder_did.derivation_fallback"), any(), anyString(), any());
-
-        ArgumentCaptor<Map<String, Object>> detailsCaptor = ArgumentCaptor.forClass(Map.class);
-        verify(auditService).auditFailure(eq("credential.holder_cnf.invalid"), isNull(),
-                anyString(), detailsCaptor.capture());
-        assertThat(detailsCaptor.getValue())
-                .containsEntry("processId", PROCESS_ID)
-                .containsEntry("issuanceId", ISSUANCE_ID);
-    }
-
-    /**
-     * F5. The write side only ever populates {@code holder_cnf} for an AD-8 exempt type, but
-     * {@code resolveCnf} is the last checkpoint before it reaches a signed credential -- it must not
-     * trust a populated column on a non-exempt row (defense in depth: S5).
-     */
-    @Test
-    void createCredentialResponse_noKeyProof_nonExemptType_signsWithNoCnfEvenIfHolderCnfIsPopulated() {
-        Issuance issuance = buildProcedure(JWT_VC_JSON);
-        issuance.setHolderCnf("{\"jwk\":{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"x-coord\",\"y\":\"y-coord\"}}");
-        CredentialProfile profile = buildProfile(true);
-        CredentialIssuerMetadata metadata = buildMetadata(null);
-        CredentialRequest request = CredentialRequest.builder()
-                .credentialConfigurationId(CREDENTIAL_TYPE)
-                .format(JWT_VC_JSON)
-                .build();
-        AccessTokenContext context = AccessTokenContext.builder()
-                .rawToken(RAW_TOKEN)
-                .issuanceId(ISSUANCE_ID)
-                .build();
-
-        when(issuanceService.getIssuanceById(ISSUANCE_ID)).thenReturn(Mono.just(issuance));
-        when(credentialIssuerMetadataService.getCredentialIssuerMetadata(PUBLIC_BASE_URL)).thenReturn(Mono.just(metadata));
-        when(credentialProfileRegistry.getByConfigurationId(CREDENTIAL_TYPE)).thenReturn(profile);
-
-        StepVerifier.create(workflow.createCredentialResponse(PROCESS_ID, request, context, PUBLIC_BASE_URL))
-                .assertNext(resp -> assertThat(resp.credentials()).isNotEmpty())
-                .verifyComplete();
-
-        verify(credentialSignerWorkflow).signCredential(any(), any(), any(), any(), eq(Map.of()), any(), any());
-    }
-
-    /**
-     * The two sources of cnf are ordered by strength: a key proof is cryptographic evidence of
-     * possession, the persisted holder key only an issuer assertion (EUD-168 R-7). When a proof
-     * arrives it wins, even on a row that happens to carry a holder key.
-     */
-    @SuppressWarnings("unchecked")
-    @Test
-    void createCredentialResponse_withKeyProof_shouldPreferTheProofOverThePersistedCnf() {
-        Issuance issuance = buildProcedure(JWT_VC_JSON);
-        issuance.setHolderCnf("{\"kid\":\"persisted-key\"}");
-        CredentialProfile profile = buildProfile(true);
+        issuance.setCredentialType(MACHINE_CREDENTIAL_TYPE);
         String expectedIssuer = "https://issuer.example.com";
-        CredentialIssuerMetadata.CredentialConfiguration config =
-                CredentialIssuerMetadata.CredentialConfiguration.builder()
-                        .format(JWT_VC_JSON)
-                        .proofTypesSupported(Map.of("jwt", CredentialProfile.ProofTypeConfig.builder()
-                                .proofSigningAlgValuesSupported(Set.of("ES256"))
-                                .build()))
-                        .build();
-        CredentialIssuerMetadata metadata = CredentialIssuerMetadata.builder()
-                .credentialIssuer(expectedIssuer)
-                .credentialEndpoint(expectedIssuer + "/oid4vci/v1/credential")
-                .credentialConfigurationsSupported(Map.of(CREDENTIAL_TYPE, config))
-                .build();
-
+        CredentialIssuerMetadata metadata = machineMetadataWithProofTypes(expectedIssuer);
         String jwtProof = buildJwtProofWithKid("did:key:zProof#zProof");
         CredentialRequest request = CredentialRequest.builder()
-                .credentialConfigurationId(CREDENTIAL_TYPE)
+                .credentialConfigurationId(MACHINE_CREDENTIAL_TYPE)
                 .proof(Proof.builder().jwt(jwtProof).build())
                 .build();
         AccessTokenContext context = AccessTokenContext.builder()
@@ -1267,7 +1104,7 @@ class Oid4VciCredentialWorkflowImplTest {
 
         when(issuanceService.getIssuanceById(ISSUANCE_ID)).thenReturn(Mono.just(issuance));
         when(credentialIssuerMetadataService.getCredentialIssuerMetadata(PUBLIC_BASE_URL)).thenReturn(Mono.just(metadata));
-        when(credentialProfileRegistry.getByConfigurationId(CREDENTIAL_TYPE)).thenReturn(profile);
+        when(credentialProfileRegistry.getByConfigurationId(MACHINE_CREDENTIAL_TYPE)).thenReturn(boundMachineProfile());
         when(proofValidationService.verifyProof(jwtProof, Set.of("ES256"), expectedIssuer))
                 .thenReturn(Mono.just(true));
 
@@ -1279,6 +1116,68 @@ class Oid4VciCredentialWorkflowImplTest {
         verify(credentialSignerWorkflow).signCredential(any(), any(), any(), any(),
                 cnfCaptor.capture(), any(), any());
         assertThat(cnfCaptor.getValue()).containsEntry("kid", "did:key:zProof#zProof");
+        verify(genericCredentialBuilder).bindHolderDid(any(), argThat(did -> did.startsWith("did:key:zProof")));
+    }
+
+    /**
+     * EUD-406 ES-01. A machine offer redeemed without a key proof is refused with the OID4VCI proof
+     * error, and nothing is signed: there is no other source of the holder key any more.
+     */
+    @Test
+    void createCredentialResponse_machineWithoutKeyProof_isRefusedAndSignsNothing() {
+        Issuance issuance = buildProcedure(JWT_VC_JSON);
+        issuance.setCredentialType(MACHINE_CREDENTIAL_TYPE);
+        CredentialRequest request = CredentialRequest.builder()
+                .credentialConfigurationId(MACHINE_CREDENTIAL_TYPE)
+                .format(JWT_VC_JSON)
+                .build();
+        AccessTokenContext context = AccessTokenContext.builder()
+                .rawToken(RAW_TOKEN)
+                .issuanceId(ISSUANCE_ID)
+                .build();
+
+        when(issuanceService.getIssuanceById(ISSUANCE_ID)).thenReturn(Mono.just(issuance));
+        when(credentialIssuerMetadataService.getCredentialIssuerMetadata(PUBLIC_BASE_URL))
+                .thenReturn(Mono.just(machineMetadataWithProofTypes("https://issuer.example.com")));
+        when(credentialProfileRegistry.getByConfigurationId(MACHINE_CREDENTIAL_TYPE)).thenReturn(boundMachineProfile());
+
+        StepVerifier.create(workflow.createCredentialResponse(PROCESS_ID, request, context, PUBLIC_BASE_URL))
+                .expectError(InvalidOrMissingProofException.class)
+                .verify();
+
+        verify(credentialSignerWorkflow, never()).signCredential(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    private static CredentialIssuerMetadata machineMetadataWithProofTypes(String issuer) {
+        CredentialIssuerMetadata.CredentialConfiguration config =
+                CredentialIssuerMetadata.CredentialConfiguration.builder()
+                        .format(JWT_VC_JSON)
+                        .cryptographicBindingMethodsSupported(Set.of("did:key"))
+                        .proofTypesSupported(Map.of("jwt", CredentialProfile.ProofTypeConfig.builder()
+                                .proofSigningAlgValuesSupported(Set.of("ES256"))
+                                .build()))
+                        .build();
+        return CredentialIssuerMetadata.builder()
+                .credentialIssuer(issuer)
+                .credentialEndpoint(issuer + "/oid4vci/v1/credential")
+                .credentialConfigurationsSupported(Map.of(MACHINE_CREDENTIAL_TYPE, config))
+                .build();
+    }
+
+    private static CredentialProfile boundMachineProfile() {
+        return CredentialProfile.builder()
+                .credentialConfigurationId(MACHINE_CREDENTIAL_TYPE)
+                .format(JWT_VC_JSON)
+                .cnfRequired(true)
+                .cryptographicBindingMethodsSupported(Set.of("did:key"))
+                .proofTypesSupported(Map.of("jwt", CredentialProfile.ProofTypeConfig.builder()
+                        .proofSigningAlgValuesSupported(Set.of("ES256"))
+                        .build()))
+                .issuerType(CredentialProfile.IssuerType.SIMPLE)
+                .credentialDefinition(CredentialProfile.CredentialDefinition.builder()
+                        .type(java.util.List.of("VerifiableCredential", MACHINE_CREDENTIAL_TYPE))
+                        .build())
+                .build();
     }
 
     // ---- Helpers ----

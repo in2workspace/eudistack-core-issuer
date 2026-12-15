@@ -8,8 +8,8 @@ import org.springframework.stereotype.Component;
 import java.util.Map;
 
 /**
- * Derives the holder {@code did:key} from a jwk-shaped {@code cnf} for the EUD-168 AD-8 exempt
- * credential types, auditing the case where {@link DidKeyDerivation#deriveDidKeyFromJwk} falls back
+ * Derives the holder {@code did:key} from a jwk-shaped {@code cnf} -- the {@code holder_key} of a
+ * direct delivery, or the jwk of a key proof that carries no did:key -- auditing the case where {@link DidKeyDerivation#deriveDidKeyFromJwk} falls back
  * to a random {@code urn:uuid} instead of throwing (TD-09).
  *
  * <p>{@code null} is returned unless the derivation actually produced a {@code did:...} identifier:
@@ -21,8 +21,7 @@ import java.util.Map;
  * {@link DidKeyDerivation} changes that.
  *
  * <p>Shared between {@code IssuanceWorkflowImpl}'s direct leg and
- * {@code Oid4VciCredentialWorkflowImpl}'s wallet leg, which both apply the same guard for the same
- * AD-8 exemption.
+ * {@code Oid4VciCredentialWorkflowImpl}'s wallet leg, which both apply the same guard.
  */
 @Slf4j
 @Component

@@ -4,7 +4,6 @@ import es.in2.issuer.backend.shared.domain.exception.*;
 import es.in2.issuer.backend.shared.domain.model.dto.*;
 
 import com.nimbusds.jose.JWSObject;
-import es.in2.issuer.backend.issuance.domain.exception.InvalidHolderKeyException;
 import es.in2.issuer.backend.oidc4vci.application.workflow.Oid4VciCredentialWorkflow;
 import es.in2.issuer.backend.oidc4vci.domain.exception.CredentialRequestDeniedException;
 import es.in2.issuer.backend.oidc4vci.domain.exception.UnknownCredentialIdentifierException;
@@ -19,13 +18,10 @@ import es.in2.issuer.backend.shared.domain.model.audit.IssuanceAuditEvents.Walle
 import es.in2.issuer.backend.shared.domain.model.audit.IssuedAttributeNames;
 import es.in2.issuer.backend.shared.domain.spi.IssuanceCompletionAuditPort;
 import es.in2.issuer.backend.shared.domain.model.dto.credential.CredentialStatus;
-import es.in2.issuer.backend.shared.domain.model.dto.credential.HolderCnfJson;
 import es.in2.issuer.backend.shared.domain.model.dto.credential.profile.CredentialProfile;
-import es.in2.issuer.backend.shared.domain.model.dto.credential.profile.HolderBindingExemption;
 import es.in2.issuer.backend.shared.domain.model.entities.BindingInfo;
 import es.in2.issuer.backend.shared.domain.model.entities.Issuance;
 import es.in2.issuer.backend.shared.domain.model.enums.CredentialStatusEnum;
-import es.in2.issuer.backend.shared.domain.service.AuditService;
 import es.in2.issuer.backend.shared.domain.service.CredentialIssuedLogger;
 import es.in2.issuer.backend.shared.domain.service.CredentialIssuerMetadataService;
 import es.in2.issuer.backend.shared.domain.service.HolderDidFallbackAuditor;
@@ -82,7 +78,6 @@ public class Oid4VciCredentialWorkflowImpl implements Oid4VciCredentialWorkflow 
     private final TransientStore<String> notificationCacheStore;
     private final CredentialIssuedLogger credentialIssuedLogger;
     private final HolderDidFallbackAuditor holderDidFallbackAuditor;
-    private final AuditService auditService;
     private final AuditTrailPort auditTrail;
     private final IssuanceCompletionAuditPort issuanceCompletionRecorder;
     private final TransactionalOperator transactionalOperator;
@@ -99,7 +94,6 @@ public class Oid4VciCredentialWorkflowImpl implements Oid4VciCredentialWorkflow 
             @Qualifier("notificationCacheStore") TransientStore<String> notificationCacheStore,
             CredentialIssuedLogger credentialIssuedLogger,
             HolderDidFallbackAuditor holderDidFallbackAuditor,
-            AuditService auditService,
             AuditTrailPort auditTrail,
             IssuanceCompletionAuditPort issuanceCompletionRecorder,
             TransactionalOperator transactionalOperator
@@ -115,7 +109,6 @@ public class Oid4VciCredentialWorkflowImpl implements Oid4VciCredentialWorkflow 
         this.notificationCacheStore = notificationCacheStore;
         this.credentialIssuedLogger = credentialIssuedLogger;
         this.holderDidFallbackAuditor = holderDidFallbackAuditor;
-        this.auditService = auditService;
         this.auditTrail = auditTrail;
         this.issuanceCompletionRecorder = issuanceCompletionRecorder;
         this.transactionalOperator = transactionalOperator;
@@ -277,56 +270,22 @@ public class Oid4VciCredentialWorkflowImpl implements Oid4VciCredentialWorkflow 
     }
 
     /**
-     * The key proof is the binding whenever one arrives. When none does -- a credential type exempt
-     * from ADR-110 declares no {@code proof_types_supported}, so {@code resolveBinding} returns empty
-     * and no proof is ever requested (EUD-168 AD-8) -- the holder key persisted with the issuance
-     * request is the only source of a cnf left, and the profile still requires one. Reading it here
-     * keeps the two sources ordered by strength: cryptographic evidence first, issuer assertion second.
-     *
-     * <p>Gated on the same condition as the write side (F4/F5, code-review L10: the two gates read
-     * alike on purpose): the write side only ever populates {@code holder_cnf} for a type that is
-     * both AD-8 exempt and still unbound, but this is the last checkpoint before a persisted
-     * {@code cnf} reaches a signed credential, and defense-in-depth here costs one profile lookup.
+     * The key proof is the only source of the holder key at this endpoint (EUD-254 AD-8): a type that
+     * writes cnf declares {@code proof_types_supported}, so the proof is required and checked before
+     * this point. A {@code holder_cnf} left on a row from before AD-10 is ignored. Empty for an
+     * unbound type.
      */
-    private Map<String, Object> resolveCnf(String processId, BindingInfo bindingInfo, Issuance proc, CredentialProfile profile) {
+    private static Map<String, Object> resolveCnf(BindingInfo bindingInfo) {
         Map<String, Object> fromProof = bindingInfo.cnf();
-        if (fromProof != null && !fromProof.isEmpty()) {
-            return fromProof;
-        }
-        if (!HolderBindingExemption.isExempt(proc.getCredentialType()) || profile.requiresHolderBinding()) {
-            return Map.of();
-        }
-        try {
-            return HolderCnfJson.readValidated(proc.getHolderCnf());
-        } catch (InvalidHolderKeyException e) {
-            // EUD-168 TD-14: the derivation-fallback audit event this used to trigger
-            // (HolderDidFallbackAuditor, TD-09) is unreachable now that TD-13 fails closed here,
-            // before that code is ever reached -- without this, a corrupted stored cnf would leave
-            // no correlatable trace at all, only a generic warn/error log with no issuanceId.
-            auditInvalidPersistedCnf(processId, proc.getIssuanceId().toString());
-            throw e;
-        }
-    }
-
-    /** Best-effort (ES-03/ES-04, same pattern as {@link HolderDidFallbackAuditor}): a broken audit
-     *  channel must never mask the real failure -- log and let the original exception propagate. */
-    private void auditInvalidPersistedCnf(String processId, String issuanceId) {
-        try {
-            auditService.auditFailure("credential.holder_cnf.invalid", null,
-                    "persisted_holder_cnf_failed_revalidation",
-                    Map.of("processId", processId, "issuanceId", issuanceId));
-        } catch (RuntimeException e) {
-            log.warn("processId={} issuanceId={} action=resolveCnf step=auditFailureFailed error={}",
-                    processId, issuanceId, e.getMessage(), e);
-        }
+        return fromProof != null ? fromProof : Map.of();
     }
 
     /**
-     * The proof supplies the holder DID whenever one arrives. An AD-8 exempt type never takes that
-     * path (no {@code proof_types_supported}, so no proof is ever requested), so its only source of a
-     * holder identifier is the jwk that {@code resolveCnf} already resolved -- deriving the did:key
-     * from it (delegated to {@link HolderDidFallbackAuditor}, shared with {@code IssuanceWorkflowImpl}'s
-     * direct leg) is what makes {@code cnf} and {@code mandatee.id} agree on the same key pair (F2).
+     * The proof supplies the holder DID whenever its key is a did:key. A proof that carries a bare jwk
+     * leaves only that jwk, the cnf of {@code resolveCnf}: deriving the did:key from it (delegated to
+     * {@link HolderDidFallbackAuditor}, shared with {@code IssuanceWorkflowImpl}'s direct leg) is what
+     * makes {@code cnf} and {@code mandatee.id} agree on the same key pair (F2). Either way the
+     * {@code mandatee.id} of the request is overwritten.
      */
     private String resolveHolderDid(String processId, String issuanceId, BindingInfo bindingInfo, Map<String, Object> cnf) {
         String fromProof = bindingInfo.subjectId();
@@ -369,7 +328,7 @@ public class Oid4VciCredentialWorkflowImpl implements Oid4VciCredentialWorkflow 
             );
         }
 
-        Map<String, Object> cnf = resolveCnf(processId, bindingInfo, proc, profile);
+        Map<String, Object> cnf = resolveCnf(bindingInfo);
         String token = BEARER_PREFIX + rawToken;
         StatusListFormat statusFormat = DC_SD_JWT.equals(credentialFormat)
                 ? StatusListFormat.TOKEN_JWT : StatusListFormat.BITSTRING_VC;
@@ -385,10 +344,9 @@ public class Oid4VciCredentialWorkflowImpl implements Oid4VciCredentialWorkflow 
         Mono<CredentialResponse> pipeline = SigningConfigScope.run(() -> genericCredentialBuilder
                 .bindIssuer(profile, proc.getCredentialDataSet(), issuanceId, email)
                 .map(enrichedDataSet -> {
-                    // Inject derived holder DID into mandatee.id when proof supplied a did:key-bound
-                    // subject, or -- an AD-8 exempt type never takes the proof path (F2, S2) -- derive it
-                    // from the cnf.jwk that resolveCnf sourced from the request instead. Either way,
-                    // cnf.jwk and mandatee.id end up naming the same key pair.
+                    // Inject the holder DID of the proof into mandatee.id: its did:key subject, or one
+                    // derived from the jwk of the proof (F2, S2). Either way, cnf.jwk and mandatee.id
+                    // end up naming the same key pair.
                     String holderDid = resolveHolderDid(processId, issuanceId, bindingInfo, cnf);
                     return holderDid != null
                             ? genericCredentialBuilder.bindHolderDid(enrichedDataSet, holderDid)

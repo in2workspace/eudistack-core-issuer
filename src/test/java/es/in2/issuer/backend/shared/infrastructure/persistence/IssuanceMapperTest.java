@@ -37,7 +37,6 @@ class IssuanceMapperTest {
                 .credentialOfferRefreshToken("refresh-token")
                 .signedCredential("signed-jwt")
                 .deliveryAttemptedAt(deliveryAttemptedAt)
-                .holderCnf("{\"jwk\":{\"kty\":\"EC\"}}")
                 .version(3L)
                 .lastChangedAt(lastChangedAt)
                 .createdAt(createdAt)
@@ -62,7 +61,6 @@ class IssuanceMapperTest {
         assertThat(domain.getCredentialOfferRefreshToken()).isEqualTo("refresh-token");
         assertThat(domain.getSignedCredential()).isEqualTo("signed-jwt");
         assertThat(domain.getDeliveryAttemptedAt()).isEqualTo(deliveryAttemptedAt);
-        assertThat(domain.getHolderCnf()).isEqualTo("{\"jwk\":{\"kty\":\"EC\"}}");
         assertThat(domain.getVersion()).isEqualTo(3L);
         assertThat(domain.getLastChangedAt()).isEqualTo(lastChangedAt);
         assertThat(domain.getCreatedAt()).isEqualTo(createdAt);
@@ -96,7 +94,6 @@ class IssuanceMapperTest {
                 .credentialOfferRefreshToken("refresh-token")
                 .signedCredential("signed-jwt")
                 .deliveryAttemptedAt(deliveryAttemptedAt)
-                .holderCnf("{\"jwk\":{\"kty\":\"EC\"}}")
                 .version(7L)
                 .lastChangedAt(lastChangedAt)
                 .createdAt(createdAt)
@@ -121,7 +118,6 @@ class IssuanceMapperTest {
         assertThat(entity.getCredentialOfferRefreshToken()).isEqualTo("refresh-token");
         assertThat(entity.getSignedCredential()).isEqualTo("signed-jwt");
         assertThat(entity.getDeliveryAttemptedAt()).isEqualTo(deliveryAttemptedAt);
-        assertThat(entity.getHolderCnf()).isEqualTo("{\"jwk\":{\"kty\":\"EC\"}}");
         assertThat(entity.getVersion()).isEqualTo(7L);
         assertThat(entity.getLastChangedAt()).isEqualTo(lastChangedAt);
         assertThat(entity.getCreatedAt()).isEqualTo(createdAt);

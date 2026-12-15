@@ -150,59 +150,38 @@ class CredentialProfileBindingInvariantTest {
     }
 
     /**
-     * AD-8. The exemption is what lets the machine types keep a cnf sourced from the issuance request
-     * while staying eligible for direct delivery. It must apply to those two ids and to nothing else --
-     * an exemption that leaks is indistinguishable from having dropped the invariant.
+     * EUD-406 ES-03 (EUD-254 AD-8). There are no exempt types any more: a machine profile with
+     * {@code cnf_required} and no {@code proof_types_supported} stops the issuer like any other, naming
+     * the type and the field, and the two machine profiles load once they declare their binding.
      */
     @Nested
-    class Ad8Exemption {
+    class NoExemptTypes {
 
         @Test
-        void validate_exemptTypesKeepCnfRequiredWithoutProofTypes_passes() {
+        void validate_machineTypesWithCnfRequiredWithoutProofTypes_fail() {
             for (String configId : new String[]{"learcredential.machine.sd.1", "learcredential.machine.w3c.3"}) {
-                assertThatCode(() -> CredentialProfileBindingInvariant.validate(
-                        profile(configId).cnfRequired(true).build()))
-                        .as("exempt type %s must load", configId)
-                        .doesNotThrowAnyException();
-            }
-        }
-
-        /** The prefix match exists so a version bump does not need a code change to keep issuing. */
-        @Test
-        void validate_futureVersionsOfTheSameMachineFamilies_areCoveredWithoutACodeChange() {
-            for (String configId : new String[]{"learcredential.machine.w3c.4", "learcredential.machine.sd.2"}) {
-                assertThatCode(() -> CredentialProfileBindingInvariant.validate(
-                        profile(configId).cnfRequired(true).build()))
-                        .as("future machine version %s must load", configId)
-                        .doesNotThrowAnyException();
-            }
-        }
-
-        @Test
-        void validate_aTypeOutsideTheMachineFamilies_stillFails() {
-            // The exemption is scoped to the machine credential families and nothing else: any other
-            // type in that same shape is the incoherence the invariant exists to catch.
-            for (String configId : new String[]{
-                    "learcredential.employee.w3c.4", "gx.labelcredential.w3c.2", "learcredential.machinery.w3c.1"}) {
                 CredentialProfile profile = profile(configId).cnfRequired(true).build();
 
                 assertThatThrownBy(() -> CredentialProfileBindingInvariant.validate(profile))
-                        .as("non-exempt type %s must fail", configId)
+                        .as("machine type %s without proof types must fail", configId)
                         .isInstanceOf(IllegalStateException.class)
-                        .hasMessageContaining(configId);
+                        .hasMessageContaining(configId)
+                        .hasMessageContaining("cnf_required");
             }
         }
 
         @Test
-        void validate_exemptTypeStillSubjectToInvariant1() {
-            CredentialProfile profile = profile("learcredential.machine.sd.1")
-                    .cryptographicBindingMethodsSupported(Set.of("did:key"))
-                    .cnfRequired(true)
-                    .build();
-
-            assertThatThrownBy(() -> CredentialProfileBindingInvariant.validate(profile))
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("cryptographic_binding_methods_supported");
+        void validate_machineTypesDeclaringTheirBinding_pass() {
+            for (String configId : new String[]{"learcredential.machine.sd.1", "learcredential.machine.w3c.3"}) {
+                assertThatCode(() -> CredentialProfileBindingInvariant.validate(
+                        profile(configId)
+                                .cryptographicBindingMethodsSupported(Set.of("did:key"))
+                                .proofTypesSupported(JWT_PROOF)
+                                .cnfRequired(true)
+                                .build()))
+                        .as("bound machine type %s must load", configId)
+                        .doesNotThrowAnyException();
+            }
         }
     }
 }

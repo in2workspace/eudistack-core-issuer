@@ -41,7 +41,7 @@ public record HolderKey(Map<String, Object> cnf) {
      * {@code crv}, {@code x}, {@code y}), with no envelope (EUD-254 contract, design AD-7). The
      * former {@code {"jwk": {...}}} envelope is no longer accepted: it is not a JWK, so it is
      * rejected like any other malformed key. The returned {@code cnf} is the RFC 7800 confirmation
-     * claim, {@code {"jwk": {...}}}, as the credential carries it and the issuance row stores it.
+     * claim, {@code {"jwk": {...}}}, as the credential carries it. It is never stored (EUD-254 AD-10).
      *
      * <p>{@code kid}/{@code x5c} are RFC 7800 confirmation forms this issuer never accepts here:
      * they carry no key material this path can verify without a wallet, and the OID4VCI key-proof
@@ -55,19 +55,6 @@ public record HolderKey(Map<String, Object> cnf) {
                             + "mode, the only source of the holder key there is");
         }
         return new HolderKey(Map.of("jwk", validateAndCanonicalizeJwk(node)));
-    }
-
-    /**
-     * Re-validates a {@code cnf} claim as the issuance row stores it, {@code {"jwk": {...}}} (the
-     * output of {@link #fromRequest}), and returns it canonicalized. Read by {@link
-     * es.in2.issuer.backend.shared.domain.model.dto.credential.HolderCnfJson} only.
-     */
-    public static HolderKey fromCnf(JsonNode node) {
-        JsonNode jwkNode = node != null && node.isObject() ? node.get("jwk") : null;
-        if (jwkNode == null || jwkNode.isNull()) {
-            throw new InvalidHolderKeyException("invalid holder cnf: expected a jwk member");
-        }
-        return new HolderKey(Map.of("jwk", validateAndCanonicalizeJwk(jwkNode)));
     }
 
     /**

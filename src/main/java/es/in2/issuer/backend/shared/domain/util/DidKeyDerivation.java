@@ -8,9 +8,9 @@ import java.util.UUID;
 /**
  * Derives a {@code did:key} identifier from a P-256 EC JWK's public coordinates.
  *
- * <p>Shared between the OID4VCI proof path ({@code buildFromJwk}, EUD-168 AD-9) and the AD-8
+ * <p>Shared between the OID4VCI proof path ({@code buildFromJwk}, EUD-168 AD-9) and the direct
  * holder-key path ({@code F2}): both need the same did:key from a JWK's {@code x}/{@code y}, one
- * from a wallet-supplied key proof, the other from the {@code holder_key} of the AD-8 exempt types
+ * from a wallet-supplied key proof, the other from the {@code holder_key} of a direct delivery
  * -- the same shape, the same multicodec (P-256, {@code 0x1200}), the same encoding.
  */
 @Slf4j
