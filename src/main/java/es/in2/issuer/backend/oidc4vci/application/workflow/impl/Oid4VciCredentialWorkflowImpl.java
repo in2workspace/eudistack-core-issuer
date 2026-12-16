@@ -4,6 +4,7 @@ import es.in2.issuer.backend.shared.domain.exception.*;
 import es.in2.issuer.backend.shared.domain.model.dto.*;
 
 import com.nimbusds.jose.JWSObject;
+import com.nimbusds.jose.util.JSONObjectUtils;
 import es.in2.issuer.backend.oidc4vci.application.workflow.Oid4VciCredentialWorkflow;
 import es.in2.issuer.backend.oidc4vci.domain.exception.CredentialRequestDeniedException;
 import es.in2.issuer.backend.oidc4vci.domain.exception.UnknownCredentialIdentifierException;
@@ -30,6 +31,7 @@ import es.in2.issuer.backend.shared.domain.service.ProofValidationService;
 import es.in2.issuer.backend.shared.domain.spi.AuditTrailPort;
 import es.in2.issuer.backend.shared.domain.spi.TransientStore;
 import es.in2.issuer.backend.shared.domain.util.DidKeyDerivation;
+import es.in2.issuer.backend.shared.domain.util.EcP256PublicJwk;
 import es.in2.issuer.backend.shared.domain.util.factory.GenericCredentialBuilder;
 import es.in2.issuer.backend.shared.infrastructure.config.CredentialProfileRegistry;
 import es.in2.issuer.backend.signing.domain.model.SigningFailureReason;
@@ -285,7 +287,8 @@ public class Oid4VciCredentialWorkflowImpl implements Oid4VciCredentialWorkflow 
      * leaves only that jwk, the cnf of {@code resolveCnf}: deriving the did:key from it (delegated to
      * {@link HolderDidFallbackAuditor}, shared with {@code IssuanceWorkflowImpl}'s direct leg) is what
      * makes {@code cnf} and {@code mandatee.id} agree on the same key pair (F2). Either way the
-     * {@code mandatee.id} of the request is overwritten.
+     * {@code mandatee.id} of the request is overwritten (EUD-406 EC-03): a jwk proof always yields a
+     * did:key here, since {@code buildFromJwk} refuses one that does not.
      */
     private String resolveHolderDid(String processId, String issuanceId, BindingInfo bindingInfo, Map<String, Object> cnf) {
         String fromProof = bindingInfo.subjectId();
@@ -575,15 +578,30 @@ public class Oid4VciCredentialWorkflowImpl implements Oid4VciCredentialWorkflow 
         return new BindingInfo(subjectId, Map.of("kid", kidStr));
     }
 
+    /**
+     * The key a wallet proves becomes {@code cnf.jwk} in the same canonical form as a {@code direct}
+     * request's {@code holder_key} (EUD-406 EC-03): an EC P-256 public key, coordinates at their
+     * fixed length, no other member. Anything else is {@code invalid_proof}. A did:key that cannot
+     * be derived from it fails closed too: a random fallback subject would leave the
+     * {@code mandatee.id} of the request next to the wallet's {@code cnf}.
+     */
     @SuppressWarnings("unchecked")
     private BindingInfo buildFromJwk(Object jwk) throws ProofValidationException {
         if (!(jwk instanceof Map<?, ?> jwkMap)) {
             throw new ProofValidationException("jwk must be a JSON object");
         }
-        var jwkObj = (Map<String, Object>) jwkMap;
-        String subjectId = DidKeyDerivation.deriveDidKeyFromJwk(jwkObj);
+        Map<String, Object> canonical;
+        try {
+            canonical = EcP256PublicJwk.canonicalize(JSONObjectUtils.toJSONString((Map<String, ?>) jwkMap));
+        } catch (EcP256PublicJwk.RejectedJwkException e) {
+            throw new ProofValidationException("invalid proof jwk: " + e.getMessage());
+        }
+        String subjectId = DidKeyDerivation.deriveDidKeyFromJwk(canonical);
+        if (!subjectId.startsWith("did:")) {
+            throw new ProofValidationException("invalid proof jwk: no did:key can be derived from it");
+        }
         log.info("Binding from proof: cnfType=jwk, subjectId={}", subjectId);
-        return new BindingInfo(subjectId, Map.of("jwk", jwkObj));
+        return new BindingInfo(subjectId, Map.of("jwk", canonical));
     }
 
 }

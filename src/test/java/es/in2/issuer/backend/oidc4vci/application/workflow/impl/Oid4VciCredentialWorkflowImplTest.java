@@ -15,6 +15,7 @@ import es.in2.issuer.backend.oidc4vci.domain.model.CredentialIssuerMetadata;
 import es.in2.issuer.backend.oidc4vci.domain.model.dto.CredentialRequest;
 import es.in2.issuer.backend.oidc4vci.domain.model.dto.Proofs;
 import es.in2.issuer.backend.shared.domain.exception.ProofValidationException;
+import es.in2.issuer.backend.shared.domain.util.DidKeyDerivation;
 import es.in2.issuer.backend.shared.domain.exception.InvalidOrMissingProofException;
 import es.in2.issuer.backend.shared.application.workflow.CredentialSignerWorkflow;
 import es.in2.issuer.backend.signing.domain.exception.SigningConfigurationChangedException;
@@ -1144,6 +1145,90 @@ class Oid4VciCredentialWorkflowImplTest {
         StepVerifier.create(workflow.createCredentialResponse(PROCESS_ID, request, context, PUBLIC_BASE_URL))
                 .expectError(InvalidOrMissingProofException.class)
                 .verify();
+
+        verify(credentialSignerWorkflow, never()).signCredential(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    /**
+     * EUD-406 EC-03 with a jwk proof sent in a non-canonical form: one extra leading zero byte in
+     * {@code x} and extra members. The cnf is the canonical public key and the holder DID is the
+     * did:key of that same key, so the {@code mandatee.id} of the request is always replaced.
+     */
+    @SuppressWarnings("unchecked")
+    @Test
+    void createCredentialResponse_machineWithNonCanonicalJwkProof_isBoundToTheCanonicalKeyAndItsDidKey() throws Exception {
+        Issuance issuance = buildProcedure(JWT_VC_JSON);
+        issuance.setCredentialType(MACHINE_CREDENTIAL_TYPE);
+        String expectedIssuer = "https://issuer.example.com";
+        ECKey walletKey = new ECKeyGenerator(Curve.P_256).generate();
+        byte[] x = walletKey.getX().decode();
+        byte[] paddedX = new byte[x.length + 1];
+        System.arraycopy(x, 0, paddedX, 1, x.length);
+        Map<String, Object> sentJwk = new java.util.HashMap<>(walletKey.toPublicJWK().toJSONObject());
+        sentJwk.put("x", com.nimbusds.jose.util.Base64URL.encode(paddedX).toString());
+        sentJwk.put("kid", "wallet-kid");
+        sentJwk.put("x5u", "https://attacker.example/cert.pem");
+        String jwtProof = buildJwtProofWithJwk(sentJwk);
+        Map<String, Object> canonicalJwk = Map.of("kty", "EC", "crv", "P-256",
+                "x", walletKey.getX().toString(), "y", walletKey.getY().toString());
+        String walletDidKey = DidKeyDerivation.deriveDidKeyFromJwk(canonicalJwk);
+        CredentialRequest request = CredentialRequest.builder()
+                .credentialConfigurationId(MACHINE_CREDENTIAL_TYPE)
+                .proof(Proof.builder().jwt(jwtProof).build())
+                .build();
+        AccessTokenContext context = AccessTokenContext.builder().rawToken(RAW_TOKEN).issuanceId(ISSUANCE_ID).build();
+
+        when(issuanceService.getIssuanceById(ISSUANCE_ID)).thenReturn(Mono.just(issuance));
+        when(credentialIssuerMetadataService.getCredentialIssuerMetadata(PUBLIC_BASE_URL))
+                .thenReturn(Mono.just(machineMetadataWithProofTypes(expectedIssuer)));
+        when(credentialProfileRegistry.getByConfigurationId(MACHINE_CREDENTIAL_TYPE)).thenReturn(boundMachineProfile());
+        when(proofValidationService.verifyProof(jwtProof, Set.of("ES256"), expectedIssuer)).thenReturn(Mono.just(true));
+
+        StepVerifier.create(workflow.createCredentialResponse(PROCESS_ID, request, context, PUBLIC_BASE_URL))
+                .assertNext(resp -> assertThat(resp.credentials()).isNotEmpty())
+                .verifyComplete();
+
+        ArgumentCaptor<Map<String, Object>> cnfCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(credentialSignerWorkflow).signCredential(any(), any(), any(), any(), cnfCaptor.capture(), any(), any());
+        assertThat(cnfCaptor.getValue()).containsOnlyKeys("jwk");
+        assertThat((Map<String, Object>) cnfCaptor.getValue().get("jwk")).isEqualTo(canonicalJwk);
+        assertThat(walletDidKey).startsWith("did:key:z");
+        verify(genericCredentialBuilder).bindHolderDid(any(), eq(walletDidKey));
+    }
+
+    /**
+     * EUD-406 EC-03 and ES-01: a jwk proof whose key is not an EC P-256 public key cannot give a
+     * did:key, so it is refused with the OID4VCI proof error and nothing is signed. (A jwk with a
+     * private part never gets this far: Nimbus refuses it when it parses the proof header.)
+     */
+    @Test
+    void createCredentialResponse_machineWithJwkProofOfAnotherCurveOrKeyType_isRefusedAndSignsNothing() throws Exception {
+        String expectedIssuer = "https://issuer.example.com";
+        Map<String, Object> p384 = new ECKeyGenerator(Curve.P_384).generate().toPublicJWK().toJSONObject();
+        Map<String, Object> rsa = new com.nimbusds.jose.jwk.gen.RSAKeyGenerator(2048).generate().toPublicJWK().toJSONObject();
+
+        for (Map<String, Object> jwk : java.util.List.of(p384, rsa)) {
+            Issuance issuance = buildProcedure(JWT_VC_JSON);
+            issuance.setCredentialType(MACHINE_CREDENTIAL_TYPE);
+            String jwtProof = buildJwtProofWithJwk(jwk);
+            CredentialRequest request = CredentialRequest.builder()
+                    .credentialConfigurationId(MACHINE_CREDENTIAL_TYPE)
+                    .proof(Proof.builder().jwt(jwtProof).build())
+                    .build();
+            AccessTokenContext context = AccessTokenContext.builder().rawToken(RAW_TOKEN).issuanceId(ISSUANCE_ID).build();
+
+            when(issuanceService.getIssuanceById(ISSUANCE_ID)).thenReturn(Mono.just(issuance));
+            when(credentialIssuerMetadataService.getCredentialIssuerMetadata(PUBLIC_BASE_URL))
+                    .thenReturn(Mono.just(machineMetadataWithProofTypes(expectedIssuer)));
+            when(credentialProfileRegistry.getByConfigurationId(MACHINE_CREDENTIAL_TYPE)).thenReturn(boundMachineProfile());
+            when(proofValidationService.verifyProof(jwtProof, Set.of("ES256"), expectedIssuer)).thenReturn(Mono.just(true));
+
+            StepVerifier.create(workflow.createCredentialResponse(PROCESS_ID, request, context, PUBLIC_BASE_URL))
+                    .expectErrorSatisfies(e -> assertThat(e)
+                            .isInstanceOf(ProofValidationException.class)
+                            .hasMessageStartingWith("invalid proof jwk: "))
+                    .verify();
+        }
 
         verify(credentialSignerWorkflow, never()).signCredential(any(), any(), any(), any(), any(), any(), any());
     }
