@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **EUD-406 — The exemption and what depended on it**: `HolderBindingExemption`, `HolderCnfJson`, `HolderKey.fromCnf`, the `InvalidHolderKeyException` handler of the Credential Endpoint and the `credential.holder_cnf.invalid` audit event.
 
-**Deploy note (EUD-406):** this version does not start with the former machine profiles. In each environment, before deploying it: merge the profiles of `eudistack-platform-dev` (same order), run `efs-files-sync` for `issuer-core` with `restart_service` **unticked**, and check that it finished. Rolling this version back requires rolling those profiles back too. A machine offer pending at the deploy is redeemed with a key proof; the redeploy empties the offer cache anyway.
+**Deploy note (EUD-406):** this version does not start with the former machine profiles. In each environment, before deploying it: merge the profiles of `eudistack-platform-dev` (same order), run `efs-files-sync` for `issuer-core` with `restart_service` **unticked**, and check that it finished. Rolling this version back requires rolling those profiles back too. **Before any rollback to 3.18.x**, move to `WITHDRAWN` the `DRAFT` issuances of `learcredential.machine.*` with `delivery` `ui` or `email` created by this version: they carry no `holder_cnf`, and 3.18.x with the former profiles would redeem them without a key proof and sign the SD-JWT machine (`learcredential.machine.sd.1`) without `cnf`, as a bearer attestation (code review EUD-406, W3). A machine offer pending at the deploy is redeemed with a key proof; the redeploy empties the offer cache anyway.
 
 ### Fixed (EUD-405, version 3.18.1)
 
