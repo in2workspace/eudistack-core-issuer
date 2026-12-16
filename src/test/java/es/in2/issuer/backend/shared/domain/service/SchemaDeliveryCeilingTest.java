@@ -69,25 +69,6 @@ class SchemaDeliveryCeilingTest {
                     .isEqualTo(EnumSet.allOf(DeliveryMode.class));
         }
 
-        /**
-         * The ceiling reads {@code proof_types_supported} and nothing else (ADR-110). A profile still
-         * carrying {@code cnf_required} must not change the answer -- that field decided eligibility
-         * before this Story and the whole point is that it no longer does.
-         */
-        @Test
-        void resolveEligibleModes_unboundButCnfRequired_stillAllowsDirect() {
-            CredentialProfile exempt = CredentialProfile.builder()
-                    .credentialConfigurationId("learcredential.machine.w3c.3")
-                    .format("jwt_vc_json")
-                    .cnfRequired(true)
-                    .build();
-            when(credentialProfileCatalog.getByConfigurationId("learcredential.machine.w3c.3"))
-                    .thenReturn(exempt);
-
-            assertThat(ceiling.resolveEligibleModes("learcredential.machine.w3c.3"))
-                    .contains(DeliveryMode.DIRECT);
-        }
-
         @Test
         void resolveEligibleModes_unknownType_failsLoudlyRatherThanDefaultingOpen() {
             when(credentialProfileCatalog.getByConfigurationId("nope")).thenReturn(null);

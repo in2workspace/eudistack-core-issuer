@@ -21,6 +21,9 @@ class DeliveryEligibilityResolverTest {
 
     private static final String BOUND = "learcredential.employee.w3c.4";
     private static final String UNBOUND = "gx.labelcredential.w3c.2";
+    // A ceiling narrower than every mode, mocked to exercise the intersection itself. Since EUD-254
+    // AD-9 no real type has one, bound or not (EUD-406 AC-12).
+    private static final String NARROW_CEILING_TYPE = "narrow.ceiling.type";
 
     private static final Set<DeliveryMode> WALLET_ONLY = EnumSet.of(DeliveryMode.EMAIL, DeliveryMode.UI);
     private static final Set<DeliveryMode> ALL_MODES = EnumSet.allOf(DeliveryMode.class);
@@ -49,13 +52,14 @@ class DeliveryEligibilityResolverTest {
                     .verifyComplete();
         }
 
+        /** EUD-254 AD-9 (EUD-406 AC-12): a bound type has the same ceiling, every mode. */
         @Test
-        void resolveEligibleModes_noConfigAndBoundType_defaultsToWalletModesOnly() {
-            when(schemaDeliveryCeiling.resolveEligibleModes(BOUND)).thenReturn(WALLET_ONLY);
+        void resolveEligibleModes_noConfigAndBoundType_defaultsToEveryMode() {
+            when(schemaDeliveryCeiling.resolveEligibleModes(BOUND)).thenReturn(ALL_MODES);
             when(tenantCredentialProfileService.findConfiguredDeliveryModes(BOUND)).thenReturn(Mono.just(Set.of()));
 
             StepVerifier.create(resolver.resolveEligibleModes(BOUND))
-                    .assertNext(modes -> assertEquals(WALLET_ONLY, modes))
+                    .assertNext(modes -> assertEquals(ALL_MODES, modes))
                     .verifyComplete();
         }
     }
@@ -74,31 +78,38 @@ class DeliveryEligibilityResolverTest {
                     .verifyComplete();
         }
 
-        /**
-         * The case the ceiling exists for (AC-04): a configuration written before the rule, still listing
-         * {@code direct} for a bound type. Honouring it would let tenant configuration re-enable a mode the
-         * schema forbids, which is precisely the divergence ADR-110 closes.
-         */
+        /** EUD-254 AD-9 (EUD-406 AC-12): {@code direct} configured for a bound type is honoured. */
         @Test
-        void resolveEligibleModes_legacyConfigEnablingDirectOnBoundType_intersectsItAway() {
-            when(schemaDeliveryCeiling.resolveEligibleModes(BOUND)).thenReturn(WALLET_ONLY);
+        void resolveEligibleModes_configEnablingDirectOnBoundType_isHonoured() {
+            when(schemaDeliveryCeiling.resolveEligibleModes(BOUND)).thenReturn(ALL_MODES);
             when(tenantCredentialProfileService.findConfiguredDeliveryModes(BOUND))
                     .thenReturn(Mono.just(EnumSet.of(DeliveryMode.DIRECT, DeliveryMode.EMAIL)));
 
             StepVerifier.create(resolver.resolveEligibleModes(BOUND))
+                    .assertNext(modes -> assertEquals(Set.of(DeliveryMode.DIRECT, DeliveryMode.EMAIL), modes))
+                    .verifyComplete();
+        }
+
+        @Test
+        void resolveEligibleModes_configPartlyAboveTheCeiling_intersectsTheRestAway() {
+            when(schemaDeliveryCeiling.resolveEligibleModes(NARROW_CEILING_TYPE)).thenReturn(WALLET_ONLY);
+            when(tenantCredentialProfileService.findConfiguredDeliveryModes(NARROW_CEILING_TYPE))
+                    .thenReturn(Mono.just(EnumSet.of(DeliveryMode.DIRECT, DeliveryMode.EMAIL)));
+
+            StepVerifier.create(resolver.resolveEligibleModes(NARROW_CEILING_TYPE))
                     .assertNext(modes -> assertEquals(Set.of(DeliveryMode.EMAIL), modes))
                     .verifyComplete();
         }
 
         @Test
         void resolveEligibleModes_configEntirelyAboveTheCeiling_returnsEmptyRatherThanTheCeiling() {
-            when(schemaDeliveryCeiling.resolveEligibleModes(BOUND)).thenReturn(WALLET_ONLY);
-            when(tenantCredentialProfileService.findConfiguredDeliveryModes(BOUND))
+            when(schemaDeliveryCeiling.resolveEligibleModes(NARROW_CEILING_TYPE)).thenReturn(WALLET_ONLY);
+            when(tenantCredentialProfileService.findConfiguredDeliveryModes(NARROW_CEILING_TYPE))
                     .thenReturn(Mono.just(EnumSet.of(DeliveryMode.DIRECT)));
 
-            // Empty is the honest answer: the tenant configured exactly one mode and the schema forbids it.
+            // Empty is the honest answer: the tenant configured exactly one mode and the ceiling excludes it.
             // Falling back to the ceiling here would silently ignore the tenant's own policy.
-            StepVerifier.create(resolver.resolveEligibleModes(BOUND))
+            StepVerifier.create(resolver.resolveEligibleModes(NARROW_CEILING_TYPE))
                     .assertNext(modes -> assertEquals(Set.of(), modes))
                     .verifyComplete();
         }

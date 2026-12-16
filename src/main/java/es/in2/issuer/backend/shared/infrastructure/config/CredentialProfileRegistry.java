@@ -216,7 +216,11 @@ public class CredentialProfileRegistry implements CredentialProfileCatalog {
         return bindingTypeOf(requireLoaded(credentialConfigurationId));
     }
 
-    /** An explicit {@code binding_type} wins; otherwise any declared binding method or {@code cnf_required} means a key. */
+    /**
+     * An explicit {@code binding_type} wins; otherwise any declared binding method means a key. A
+     * {@code cnf_required} type always declares them: the binding invariant refuses one that does not
+     * before this runs (EUD-406, no exempt types).
+     */
     private static BindingType bindingTypeOf(CredentialProfile profile) {
         if (profile.bindingType() != null) {
             return BindingType.fromValue(profile.bindingType()).orElseThrow(() -> new IllegalStateException(
@@ -225,7 +229,7 @@ public class CredentialProfileRegistry implements CredentialProfileCatalog {
         }
         Set<String> methods = profile.cryptographicBindingMethodsSupported();
         boolean declaresMethods = methods != null && !methods.isEmpty();
-        return declaresMethods || profile.cnfRequired() ? BindingType.KEY : BindingType.NONE;
+        return declaresMethods ? BindingType.KEY : BindingType.NONE;
     }
 
     private CredentialProfile requireLoaded(String credentialConfigurationId) {

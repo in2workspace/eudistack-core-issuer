@@ -131,8 +131,9 @@ public record CredentialProfile(
      *
      * <p>{@code proof_types_supported} is the single signal behind that question (ADR-110): it is the
      * field obliging the wallet to send a signed key proof, and the key the issuer builds {@code cnf}
-     * from comes out of that proof. Absent, there is no key to bind -- and the type is therefore
-     * eligible for direct delivery, which has neither wallet nor proof.
+     * from comes out of that proof. Absent, there is no key to bind. It no longer decides which
+     * delivery modes a type allows (EUD-254 AD-9): with {@code direct} the key of a bound type comes
+     * from the request's {@code holder_key} instead.
      *
      * <p>Read this rather than {@code cryptographic_binding_methods_supported} (which describes how key
      * material is represented, not whether it is required) or {@code cnfRequired} (a write switch
