@@ -363,17 +363,16 @@ public class IssuanceWorkflowImpl implements IssuanceWorkflow {
      *   <li>{@code direct} on an unbound type: there is nothing to bind, and a {@code holder_key} is
      *       ignored, as before (the contract does not define this case).</li>
      * </ul>
+     * No key to bind is {@code null}, as {@link CredentialSignerWorkflow#signCredential} takes it.
      */
     private static Map<String, Object> holderCnf(DeliveryMode mode, CredentialProfile profile, IssuanceRequest request) {
-        if (!mode.isDirect()) {
-            if (hasHolderKey(request)) {
-                throw new InvalidHolderKeyException("invalid holder_key: it is not accepted with the "
-                        + mode.value + " delivery mode, where the attestation is bound to the key the wallet "
-                        + "proves when it redeems the offer");
-            }
-            return null;
+        if (!mode.isDirect() && hasHolderKey(request)) {
+            throw new InvalidHolderKeyException("invalid holder_key: it is not accepted with the "
+                    + mode.value + " delivery mode, where the attestation is bound to the key the wallet "
+                    + "proves when it redeems the offer");
         }
-        return profile.requiresHolderBinding() ? HolderKey.fromRequest(request.holderKey()).cnf() : null;
+        return mode.isDirect() && profile.requiresHolderBinding()
+                ? HolderKey.fromRequest(request.holderKey()).cnf() : null;
     }
 
     /** A {@code holder_key} member present in the request, whatever its value: JSON {@code null} counts as absent. */
