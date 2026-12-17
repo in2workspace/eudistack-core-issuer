@@ -20,6 +20,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Deploy note (EUD-406):** this version does not start with the former machine profiles. In each environment, before deploying it: merge the profiles of `eudistack-platform-dev` (same order), run `efs-files-sync` for `issuer-core` with `restart_service` **unticked**, and check that it finished. Rolling this version back requires rolling those profiles back too. **Before any rollback to 3.18.x**, move to `WITHDRAWN` the `DRAFT` issuances of `learcredential.machine.*` with `delivery` `ui` or `email` created by this version: they carry no `holder_cnf`, and 3.18.x with the former profiles would redeem them without a key proof and sign the SD-JWT machine (`learcredential.machine.sd.1`) without `cnf`, as a bearer attestation (code review EUD-406, W3). A machine offer pending at the deploy is redeemed with a key proof; the redeploy empties the offer cache anyway.
 
+**Before deploying (EUD-406):** a `direct` already saved in a tenant's catalogue for a type bound to its holder that is not a machine (employee, PID, doctorid) was ignored until now and becomes effective with this version (EUD-254 AD-9): `direct` then requires a `holder_key` from the caller, with no key proof. In each tenant schema, list the entries with `direct` that are not machines, and have each bound type among them confirmed or its `direct` removed by whoever owns the tenant (unbound types were already delivered `direct`):
+
+```sql
+SELECT credential_configuration_id, delivery_modes
+FROM tenant_credential_profile
+WHERE delivery_modes LIKE '%direct%'
+  AND credential_configuration_id NOT LIKE 'learcredential.machine.%';
+```
+
+**STG (EUD-406):** not deployed to STG until Roger Miret confirms whether anyone in DOME issues machines by `ui` or `email` and expects the machine to use them; without that answer it stays in DEV.
+
 ### Fixed (EUD-405, version 3.18.1)
 
 - **EUD-405 — The revocation reason no longer reaches the application log** (security convention SEC-23). The revocation lines of the `AUDIT` log (`credential.revoke.attempted`, `credential.revoked`, `credential.revoke.failed`, and `credential.revoke.skipped` and `credential.revoke.failed` of the revocation instructions of the queue) carried the free-text reason in `reason`, where a name or a document number typed by the operator stayed in clear in the console and in OpenObserve. They now carry `reasonProvided` (`true`/`false`) and `reasonLength` (code points of the sanitized reason, at most 280; `0` without one). The full reason stays only in the `Revocation` event of the encrypted audit trail (EUD-247 AD-6), with no change of shape. Logs already written are not purged: they expire with each environment's retention.
