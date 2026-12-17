@@ -20,28 +20,32 @@ final class IssuanceListParameters {
 
     static final String LIFE_CYCLE_STATUS = "life_cycle_status";
     static final String CREDENTIAL_CONFIGURATION_ID = "credential_configuration_id";
+    static final String ALL_VERSIONS = "all_versions";
     static final String TENANT = "tenant";
     static final String LIMIT = "limit";
     static final String CURSOR = "cursor";
 
+    static final String MUST_BE_A_BOOLEAN = "must be true or false";
     static final int CREDENTIAL_CONFIGURATION_ID_MAX_LENGTH = 100;
     static final int TENANT_MAX_LENGTH = 63;
 
     private IssuanceListParameters() {
     }
 
-    static IssuanceQuery toQuery(String lifeCycleStatus, String credentialConfigurationId, String tenant,
-                                 String limit, String cursor) {
+    static IssuanceQuery toQuery(String lifeCycleStatus, String credentialConfigurationId, String allVersions,
+                                 String tenant, String limit, String cursor) {
         List<Violation> violations = new ArrayList<>();
         Set<CredentialStatusEnum> statuses = statuses(lifeCycleStatus, violations);
         String entry = text(credentialConfigurationId, CREDENTIAL_CONFIGURATION_ID, CREDENTIAL_CONFIGURATION_ID_MAX_LENGTH, violations);
+        boolean everyVersion = allVersions(allVersions, violations);
+        requireEntryFor(everyVersion, entry, violations);
         String tenantFilter = text(tenant, TENANT, TENANT_MAX_LENGTH, violations);
         int pageSize = limit(limit, violations);
         PageCursor pageCursor = decodeCursor(cursor, violations);
         if (!violations.isEmpty()) {
             throw new InvalidQueryException(violations);
         }
-        return new IssuanceQuery(statuses, entry, tenantFilter, pageSize, pageCursor);
+        return new IssuanceQuery(statuses, entry, tenantFilter, pageSize, pageCursor, null, null, everyVersion);
     }
 
     /** One or more states, comma-separated; repeated parameters arrive joined by commas too. */
@@ -81,6 +85,24 @@ final class IssuanceListParameters {
             violations.add(new Violation(field, "must be at most " + maxLength + " characters"));
         }
         return value;
+    }
+
+    private static boolean allVersions(String value, List<Violation> violations) {
+        if (value == null || value.equals("false")) {
+            return false;
+        }
+        if (!value.equals("true")) {
+            violations.add(new Violation(ALL_VERSIONS, MUST_BE_A_BOOLEAN));
+            return false;
+        }
+        return true;
+    }
+
+    /** All the versions are the ones of a catalogue entry: without it there is nothing to widen. */
+    static void requireEntryFor(boolean allVersions, String credentialConfigurationId, List<Violation> violations) {
+        if (allVersions && credentialConfigurationId == null) {
+            violations.add(new Violation(ALL_VERSIONS, "needs " + CREDENTIAL_CONFIGURATION_ID));
+        }
     }
 
     private static int limit(String value, List<Violation> violations) {

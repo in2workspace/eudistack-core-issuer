@@ -25,6 +25,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import static es.in2.issuer.backend.issuance.infrastructure.controller.IssuanceListParameters.ALL_VERSIONS;
 import static es.in2.issuer.backend.issuance.infrastructure.controller.IssuanceListParameters.CREDENTIAL_CONFIGURATION_ID;
 import static es.in2.issuer.backend.issuance.infrastructure.controller.IssuanceListParameters.CREDENTIAL_CONFIGURATION_ID_MAX_LENGTH;
 import static es.in2.issuer.backend.issuance.infrastructure.controller.IssuanceListParameters.CURSOR;
@@ -52,7 +53,7 @@ final class IssuanceSearchParameters {
     static final int SUBJECT_MAX_LENGTH = 100;
 
     private static final Set<String> FIELDS = Set.of(IDENTIFIER_TYPE, IDENTIFIER, SUBJECT, LIFE_CYCLE_STATUS,
-            CREDENTIAL_CONFIGURATION_ID, TENANT, LIMIT, CURSOR);
+            CREDENTIAL_CONFIGURATION_ID, ALL_VERSIONS, TENANT, LIMIT, CURSOR);
     /** A field name the client sent is named back only when it looks like one; anything else is the body's. */
     private static final Pattern FIELD_NAME = Pattern.compile("\\w{1,50}");
     private static final String NOT_A_JSON_OBJECT = "must be a JSON object";
@@ -100,6 +101,8 @@ final class IssuanceSearchParameters {
         criterion(search, violations);
         Set<CredentialStatusEnum> statuses = statuses(search.get(LIFE_CYCLE_STATUS), violations);
         String entry = text(search, CREDENTIAL_CONFIGURATION_ID, CREDENTIAL_CONFIGURATION_ID_MAX_LENGTH, violations);
+        boolean allVersions = allVersions(search.get(ALL_VERSIONS), violations);
+        IssuanceListParameters.requireEntryFor(allVersions, entry, violations);
         String tenant = text(search, TENANT, TENANT_MAX_LENGTH, violations);
         int limit = limit(search.get(LIMIT), violations);
         PageCursor cursor = decodeCursor(search.get(CURSOR), violations);
@@ -109,7 +112,8 @@ final class IssuanceSearchParameters {
         SearchIdentifierCriterion searchedIdentifier = identifierType == null
                 ? null
                 : SearchIdentifierCriterion.searched(identifierType, identifier);
-        return new IssuanceQuery(statuses, entry, tenant, limit, cursor, subject, searchedIdentifier);
+        return new IssuanceQuery(statuses, entry, tenant, limit, cursor, subject, searchedIdentifier,
+                allVersions);
     }
 
     private static JsonNode parse(String body) {
@@ -194,6 +198,17 @@ final class IssuanceSearchParameters {
             statuses.add(status.get());
         }
         return statuses;
+    }
+
+    private static boolean allVersions(JsonNode value, List<Violation> violations) {
+        if (value == null) {
+            return false;
+        }
+        if (!value.isBoolean()) {
+            violations.add(new Violation(ALL_VERSIONS, IssuanceListParameters.MUST_BE_A_BOOLEAN));
+            return false;
+        }
+        return value.booleanValue();
     }
 
     private static int limit(JsonNode value, List<Violation> violations) {

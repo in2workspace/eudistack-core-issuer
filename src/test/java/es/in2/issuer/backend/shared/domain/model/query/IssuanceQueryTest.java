@@ -41,6 +41,33 @@ class IssuanceQueryTest {
         assertThat(query(Set.of(), null, "sandbox", 50).filterDigest()).isNotEqualTo(none);
     }
 
+    @Test
+    void theVersionOfTheEntry_isLeftOut_onlyWhenAllAreAskedForAndThereIsOne() {
+        assertThat(allVersions("learcredential.employee.w3c.4").versionlessCredentialConfigurationId())
+                .contains("learcredential.employee.w3c");
+        assertThat(allVersions("learcredential.employee.sd.12").versionlessCredentialConfigurationId())
+                .contains("learcredential.employee.sd");
+        assertThat(allVersions("LEAR_CREDENTIAL_EMPLOYEE").versionlessCredentialConfigurationId()).isEmpty();
+        assertThat(allVersions("urn:es.cgcom:doctorid:1").versionlessCredentialConfigurationId()).isEmpty();
+        assertThat(query(Set.of(), "learcredential.employee.w3c.4", null, 50).versionlessCredentialConfigurationId())
+                .isEmpty();
+    }
+
+    @Test
+    void allVersions_needAnEntry_andAreAFilterOfTheTraceAndOfTheCursor() {
+        IssuanceQuery exact = query(Set.of(), "learcredential.employee.w3c.4", null, 50);
+        IssuanceQuery all = allVersions("learcredential.employee.w3c.4");
+
+        assertThat(all.filters()).containsEntry("all_versions", true);
+        assertThat(exact.filters()).doesNotContainKey("all_versions");
+        assertThat(all.filterDigest()).isNotEqualTo(exact.filterDigest());
+        assertThatThrownBy(() -> allVersions(null)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static IssuanceQuery allVersions(String entry) {
+        return new IssuanceQuery(Set.of(), entry, null, 50, null, null, null, true);
+    }
+
     /** AD-9: the cursor of a search by name serves the same text however it is written, and no other. */
     @Test
     void digest_ofASearchByName_dependsOnTheComparedFormOfTheText() {

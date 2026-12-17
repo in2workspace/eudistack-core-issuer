@@ -85,11 +85,12 @@ public class IssuanceController {
     public Mono<IssuanceList> listIssuances(
             @RequestParam(name = IssuanceListParameters.LIFE_CYCLE_STATUS, required = false) String lifeCycleStatus,
             @RequestParam(name = IssuanceListParameters.CREDENTIAL_CONFIGURATION_ID, required = false) String credentialConfigurationId,
+            @RequestParam(name = IssuanceListParameters.ALL_VERSIONS, required = false) String allVersions,
             @RequestParam(name = IssuanceListParameters.TENANT, required = false) String tenant,
             @RequestParam(name = IssuanceListParameters.LIMIT, required = false) String limit,
             @RequestParam(name = IssuanceListParameters.CURSOR, required = false) String cursor) {
         return requireTenant().then(Mono.fromCallable(() -> IssuanceListParameters.toQuery(
-                        lifeCycleStatus, credentialConfigurationId, tenant, limit, cursor))
+                        lifeCycleStatus, credentialConfigurationId, allVersions, tenant, limit, cursor))
                 .flatMap(query -> powerAuthorizationService.authorizeQuery(null, null)
                         .flatMap(decision -> issuanceQueryService.list(decision, query))));
     }
