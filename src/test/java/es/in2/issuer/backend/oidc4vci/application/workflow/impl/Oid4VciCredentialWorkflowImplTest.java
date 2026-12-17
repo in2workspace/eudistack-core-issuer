@@ -96,11 +96,6 @@ class Oid4VciCredentialWorkflowImplTest {
     private static final String CREDENTIAL_DATA_SET = "{\"type\":[\"VerifiableCredential\",\"learcredential.employee.w3c.4\"]}";
     // A machine type: since EUD-406 (EUD-254 AD-8) it is bound to the key proof like any other.
     private static final String MACHINE_CREDENTIAL_TYPE = "learcredential.machine.w3c.3";
-    // A real P-256 public point (same fixture as HolderKeyTest): TD-13's readValidated pass runs
-    // this through Nimbus, which validates x/y are actually on the declared curve, so a placeholder
-    // string is not a valid fixture here.
-    private static final String VALID_EC_X = "jIoYu_tVQYeSX_WAXLz219rFkqGV6c4FTb4_cQdOaQg";
-    private static final String VALID_EC_Y = "BBkUW2sUZX2kW7keQ-qZV3PCKCLOZesPpszoNGciDL4";
 
     @SuppressWarnings("unchecked")
     @BeforeEach
