@@ -2862,6 +2862,42 @@ class IssuanceWorkflowImplTest {
         verifyNoInteractions(credentialSignerWorkflow);
     }
 
+    /**
+     * EUD-406 AC-03 edge (EUD-254 step 12): a JSON {@code "holder_key": null} with email or ui counts as no
+     * holder key, so the machine type is offered as without the member, not refused with 400.
+     */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"email", "ui"})
+    void walletDeliveryWithJsonNullHolderKeyShouldOfferItAsWithoutOne(String mode) {
+        JsonNode payload = new ObjectMapper().createObjectNode();
+        IssuanceRequest request = new IssuanceRequest(MACHINE_CONFIG_ID, payload, mode, EMAIL, null,
+                com.fasterxml.jackson.databind.node.NullNode.getInstance());
+        CredentialProfile profile = profileMachine();
+        UUID issuanceId = UUID.randomUUID();
+        Issuance savedIssuance = Issuance.builder()
+                .issuanceId(issuanceId).credentialOfferRefreshToken("refresh-token-123").build();
+        CredentialOfferResult offerResult = new CredentialOfferResult("openid-credential-offer://offer-uri", null);
+
+        when(credentialProfileRegistry.getByConfigurationId(MACHINE_CONFIG_ID)).thenReturn(profile);
+        when(payloadSchemaValidator.validate(MACHINE_CONFIG_ID, payload)).thenReturn(Mono.empty());
+        when(powerAuthorizationService.authorizeIssuance(any(), any(), any(), any(), any())).thenReturn(Mono.just(ISSUANCE_AUTHORIZATION));
+        when(genericCredentialBuilder.buildCredential(profile, payload, null, null))
+                .thenReturn(Mono.just(buildResult(Instant.now().minusSeconds(100))));
+        when(searchIdentifierIndexer.saveWithFingerprints(any(Issuance.class))).thenReturn(Mono.just(savedIssuance));
+        when(credentialOfferService.createAndDeliverCredentialOffer(
+                eq(issuanceId.toString()), eq(MACHINE_CONFIG_ID), anyString(),
+                eq(EMAIL), eq(mode), anyString(), eq(BASE_URL)))
+                .thenReturn(Mono.just(offerResult));
+        when(issuanceMetrics.startTimer()).thenReturn(Timer.start(new SimpleMeterRegistry()));
+
+        StepVerifier.create(withTenant(workflow.issueCredential("p", request, BEARER_TOKEN, BASE_URL)))
+                .assertNext(response -> assertNotNull(response.credentialOfferUri()))
+                .verifyComplete();
+
+        verify(searchIdentifierIndexer).saveWithFingerprints(any(Issuance.class));
+        verifyNoInteractions(credentialSignerWorkflow);
+    }
+
     /** A type that declares holder binding the OID4VCI way: proof types and binding methods together. */
     private CredentialProfile profileBound() {
         return CredentialProfile.builder()
