@@ -8,7 +8,7 @@
 | **Sistema origen** | `issuer.credential_procedure` — IONOS Postgres · schema `issuer` · base `identity` |
 | **Sistema destino** | `dome_issuer.issuance` — EUDIStack / AWS RDS |
 | **Volumen PRD** | 1 224 registros |
-| **Revisión** | 1.6 · 2026-12-11 — comprobación y vaciado del destino con `empty_target.sql` (prerrequisitos); `\cd` antes del `\copy` · 1.5 · 2026-12-10 — exportación (4.1) con `\copy` en una sola línea y sesión de solo lectura · 1.4 · 2026-12-03 — tenant destino configurable (`TARGET_SCHEMA`, admite guion); el ETL rellena `last_changed_at` y `subject_search` y fuerza el reindexado de identificadores de búsqueda (issuer V20–V22) · 1.3 · 2026-10-16 — añadido rollback del paso 4 (`05_backfill_created_at_rollback.py`) · 1.2 · 2026-10-15 — una fecha posterior a `updated_at` deja de ser aviso y omite la fila (`SKIPPED_AFTER_UPDATED_AT`) · 1.1 · 2026-10-14 — añadido paso 4 (backfill de `created_at`) |
+| **Revisión** | 1.7 · 2026-12-17 — añadido paso 5 (`06_set_credential_type.py`): identificador de perfil de cada emisión migrada, con su rollback · 1.6 · 2026-12-11 — comprobación y vaciado del destino con `empty_target.sql` (prerrequisitos); `\cd` antes del `\copy` · 1.5 · 2026-12-10 — exportación (4.1) con `\copy` en una sola línea y sesión de solo lectura · 1.4 · 2026-12-03 — tenant destino configurable (`TARGET_SCHEMA`, admite guion); el ETL rellena `last_changed_at` y `subject_search` y fuerza el reindexado de identificadores de búsqueda (issuer V20–V22) · 1.3 · 2026-10-16 — añadido rollback del paso 4 (`05_backfill_created_at_rollback.py`) · 1.2 · 2026-10-15 — una fecha posterior a `updated_at` deja de ser aviso y omite la fila (`SKIPPED_AFTER_UPDATED_AT`) · 1.1 · 2026-10-14 — añadido paso 4 (backfill de `created_at`) |
 
 ---
 
@@ -46,6 +46,7 @@ issuer.credential_procedure  ──────►  [01] staging
 | `04_rollback.py` | Rollback controlado de la migración (opcional) |
 | `05_backfill_created_at.py` | Post-migración: rellena `created_at` vacío a partir de la fecha del JSON de la credencial |
 | `05_backfill_created_at_rollback.py` | Rollback del backfill: devuelve a `NULL` el `created_at` de las filas que rellenó (opcional) |
+| `06_set_credential_type.py` | Post-migración: da a cada emisión migrada el identificador de su perfil (`credential_type`), para que la encuentre el filtro por tipo del portal. Incluye el rollback (`--rollback`) |
 | `empty_target.sql` | Antes de todo: cuenta lo que ya hay en el esquema del tenant destino (emisiones, listas de estado) y, con `-v confirm=yes`, lo vacía si son pruebas descartables |
 | `requirements.txt` | Dependencias Python (`psycopg2-binary`, `python-dotenv`) |
 | `.env` | Credenciales y rutas (no commitear) |
@@ -302,6 +303,48 @@ Referencia SBX (2026-10-14): 107 filas con aviso de 1.156 — 89 LabelCredential
 - No toca `last_changed_at`: una fila que llegó sin `created_at` ni `updated_at` conserva como `last_changed_at` el momento de la migración.
 - **Ejecutarlo con el issuer sin tráfico** (por ejemplo, dentro de la ventana de cutover): el script no incrementa `version`, así que una escritura concurrente del issuer sobre la misma fila podría volver a dejar `created_at` a `NULL`.
 - **Guardar el CSV de la ejecución real** (el que no lleva `_dry-run`) fuera de la máquina si hace falta: es la única entrada del rollback de este paso (sección 10). `reports/` está en `.gitignore`, así que solo existe en el equipo que ejecutó el backfill.
+
+---
+
+### 4.7 Paso 5 — Identificador de perfil (`credential_type`)
+
+**Por qué es necesario:** el ETL copia `credential_type` como lo guardaba el Issuer de origen (`LEAR_CREDENTIAL_EMPLOYEE`, `LEAR_CREDENTIAL_MACHINE`, `LABEL_CREDENTIAL`). Ninguna entrada del catálogo tiene esos nombres, así que el filtro por tipo del portal no encuentra las emisiones migradas. El script les pone el identificador de su perfil, que deduce de la propia credencial:
+
+| Tipo de la credencial | `@context` | `credential_type` nuevo |
+|---|---|---|
+| `LEARCredentialEmployee` | `…/lear_credential_employee/w3c/v3` | `learcredential.employee.w3c.3` |
+| `LEARCredentialEmployee` | `…/2025/credentials/learcredentialemployee/v2` | `learcredential.employee.w3c.2` |
+| `LEARCredentialEmployee` | `…/credentials/learcredentialemployee/v1`, `…/2022/credentials/learcredential/v1` | `learcredential.employee.w3c.2` (aproximado: el formato DOME v1 no tiene perfil propio; el `w3c.1` describe el v3) |
+| `LEARCredentialMachine` | `…/lear_credential_machine/w3c/v2`, `…/2025/credentials/learcredentialmachine/v2` | `learcredential.machine.w3c.2` |
+| `LEARCredentialMachine` | `…/2022/credentials/machine/v1` | `learcredential.machine.w3c.1` |
+| `gx:LabelCredential` | cualquiera | `gx.labelcredential.w3c.1` |
+
+Lo que no reconoce no lo toca: queda en el informe con el motivo (`SKIPPED_*`). Las `VerifiableCertification` no tienen perfil y siempre salen ahí. No cambia la credencial ni `updated_at` / `last_changed_at`.
+
+**Antes de ejecutarlo, en este orden:**
+
+- [ ] Portal desplegado con la corrección que muestra las credenciales legacy con el perfil vigente (EUD-392).
+- [ ] Issuer 3.19.0 o posterior, cuyo filtro por tipo no distingue la versión. Con una versión anterior, las migradas siguen sin aparecer.
+- [ ] Perfiles legacy deshabilitados en el tenant. Si están habilitados, el portal muestra las migradas con ellos, y les faltan campos (por ejemplo, el número de serie). El script se detiene si encuentra alguno:
+  ```sql
+  UPDATE "<TARGET_SCHEMA>".tenant_credential_profile
+     SET enabled = FALSE, version = version + 1, updated_at = now()
+   WHERE enabled AND credential_configuration_id IN (
+     'learcredential.employee.w3c.1', 'learcredential.employee.w3c.2', 'learcredential.employee.w3c.3',
+     'learcredential.machine.w3c.1', 'learcredential.machine.w3c.2', 'gx.labelcredential.w3c.1');
+  ```
+  Los vigentes (`learcredential.employee.w3c.4`, `learcredential.machine.w3c.3`, `gx.labelcredential.w3c.2`) no se tocan. El Issuer tarda hasta 5 minutos en aplicarlo.
+
+```bash
+python 06_set_credential_type.py --dry-run   # revisar el resumen y el CSV
+python 06_set_credential_type.py
+```
+
+Guardar el CSV de la ejecución real: es la entrada del rollback. Código de salida `0` = todas las filas con perfil; `1` = hay filas sin cambiar, para revisar; `2` = detenido sin escribir nada (perfiles habilitados, o no existe el esquema).
+
+- **Idempotente:** solo lee filas cuyo `credential_type` no es ya un identificador de perfil.
+- **Todo o nada:** una sola transacción.
+- **Índice de búsqueda:** vacía `search_identifier_index_state`, como el ETL, para que el Issuer reindexe el tenant.
 
 ---
 
@@ -627,6 +670,15 @@ UPDATE dome_issuer.issuance
  WHERE issuance_id IN (SELECT issuance_id FROM dome_issuer.bkp_created_at_null_YYYYMMDD);
 ```
 
+### Rollback del paso 5 (`credential_type`)
+
+Con el CSV de la **ejecución real**. Solo restaura las filas que conservan el valor que puso el script, en una transacción:
+
+```bash
+python 06_set_credential_type.py --rollback reports/set_credential_type_dome_issuer_YYYYMMDD_HHMMSS.csv --dry-run
+python 06_set_credential_type.py --rollback reports/set_credential_type_dome_issuer_YYYYMMDD_HHMMSS.csv
+```
+
 ---
 
 ## 11. Orden de ejecución resumido
@@ -644,6 +696,9 @@ UPDATE dome_issuer.issuance
 [ ] 10. python 05_backfill_created_at.py --dry-run  <- revisar CSV en ./reports/
 [ ] 11. python 05_backfill_created_at.py            <- backfill real; Rows skipped debe ser 0
 [ ] 12. Guardar el CSV de la ejecución real         <- entrada del rollback del paso 4
+[ ] 13. Deshabilitar los perfiles legacy del tenant (4.7)
+[ ] 14. python 06_set_credential_type.py --dry-run  <- revisar resumen y CSV
+[ ] 15. python 06_set_credential_type.py            <- guardar el CSV: entrada del rollback del paso 5
 [PRD] Guardar aggregate hash del informe como evidencia post-cutover
 [PRD] Eliminar CSV local tras confirmar migración exitosa
 ```
