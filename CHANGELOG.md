@@ -20,14 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Deploy note (EUD-406):** this version does not start with the former machine profiles. In each environment, before deploying it: merge the profiles of `eudistack-platform-dev` (same order), run `efs-files-sync` for `issuer-core` with `restart_service` **unticked**, and check that it finished. Rolling this version back requires rolling those profiles back too. **Before any rollback to 3.18.x**, move to `WITHDRAWN` the `DRAFT` issuances of `learcredential.machine.*` with `delivery` `ui` or `email` created by this version: they carry no `holder_cnf`, and 3.18.x with the former profiles would redeem them without a key proof and sign the SD-JWT machine (`learcredential.machine.sd.1`) without `cnf`, as a bearer attestation (code review EUD-406, W3). A machine offer pending at the deploy is redeemed with a key proof; the redeploy empties the offer cache anyway.
 
-**Before deploying (EUD-406):** a `direct` already saved in a tenant's catalogue for a type bound to its holder that is not a machine (employee, PID, doctorid) was ignored until now and becomes effective with this version (EUD-254 AD-9): `direct` then requires a `holder_key` from the caller, with no key proof. In each tenant schema, list the entries with `direct` that are not machines, and have each bound type among them confirmed or its `direct` removed by whoever owns the tenant (unbound types were already delivered `direct`):
+**Employees without `direct` (EUD-406):** a `direct` saved in a tenant's catalogue for a type bound to its holder that is not a machine was dropped by the delivery ceiling until now, and becomes effective with this version (EUD-254 AD-9). For a `learcredential.employee.*` the issuance form would then offer "Directo", and issuing that way fails with `400`, because the form generates a holder key only for machines. Decision: an employee does not offer `direct`. Checked on 2026-12-17: DEV `sandbox` had it on `learcredential.employee.sd.1` and it was set to `email,ui`; DEV and STG now have no employee entry with `direct` and no entry with no modes (`NULL`, which this version would fill at start-up with the new ceiling, `direct` included). Nothing is left to do before deploying to them. Before PRO, check the same in every tenant: no `learcredential.employee.*` entry with `direct` or with no modes; any one found is set to `email,ui`.
 
-```sql
-SELECT credential_configuration_id, delivery_modes
-FROM tenant_credential_profile
-WHERE delivery_modes LIKE '%direct%'
-  AND credential_configuration_id NOT LIKE 'learcredential.machine.%';
-```
+It can happen again: with this version, a tenant created afterwards, or an employee type enabled without declaring its modes, gets `direct,email,ui`. Until that is solved in code, set the employee entries of a new tenant to `email,ui`. Other bound types (PID, doctorid) are not offered by the issuance form; through the API, `direct` on them requires the caller's `holder_key`.
 
 **STG (EUD-406):** not deployed to STG until Roger Miret confirms whether anyone in DOME issues machines by `ui` or `email` and expects the machine to use them; without that answer it stays in DEV.
 
