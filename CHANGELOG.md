@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.19.0] - 2026-12-17
+
 ### Added (EUD-392, version 3.19.0)
 
 - **EUD-392 — `all_versions` in the listing and the search of issuance processes.** Optional boolean, `false` by default, of `GET /api/v1/issuances` and of the body of `POST /api/v1/issuances/search`. With `true`, `credential_configuration_id` stands for every version of its type and format: `learcredential.employee.w3c.4` also returns the processes issued with `learcredential.employee.w3c.3` and earlier, never the `sd` ones. An entry without a version is compared as it is. It needs `credential_configuration_id` (400 otherwise), reaches the trace as one more filter and is part of the cursor. Without it nothing changes, the cursors already given included.
@@ -28,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **EUD-390 — CI**: the shared workflows of `eudistack-devops-workflows` build every PR in public mode without any secret (an import of `com.eudistack.auditoria` in `src/main` or `src/test` fails it) and in full mode only on PRs of this repository; `cd-dev.yml` and `release.yml` pass `enable-audit: true`, so DEV, STG and PRO images are built with the starter and their JAR is checked before it is published.
 
 **Deploy note (EUD-390):** the shared workflows are merged (in2workspace/eudistack-devops-workflows#7) and `pr.yml`, `cd-dev.yml`, `release.yml` and `codeql.yml` point at their merge commit `9c891b0`. `AUDIT_REQUIRED=true` goes to DEV and STG through the IaC once the new image runs there. Import the project in the IDE with `enableAudit=true` (credentials in `~/.gradle/gradle.properties`) to see `src/audit`.
+
+## [Unreleased]
 
 ### Added (tenant power domain, version 3.17.0)
 
