@@ -12,7 +12,10 @@ import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -28,6 +31,8 @@ import java.util.stream.Collectors;
  *                                 search by name; it is compared in the form of {@link SubjectSearch} (AD-9)
  * @param identifier               the search by business identifier, or {@code null}; it reaches the persistence
  *                                 and the cursor only fingerprinted (AD-4, AD-5)
+ * @param allVersions              whether the catalogue entry stands for every version of its type and format
+ *                                 ({@link #versionlessCredentialConfigurationId()}); only with a catalogue entry
  */
 public record IssuanceQuery(
         Set<CredentialStatusEnum> lifeCycleStatuses,
@@ -36,10 +41,14 @@ public record IssuanceQuery(
         int limit,
         PageCursor cursor,
         String subject,
-        SearchIdentifierCriterion identifier
+        SearchIdentifierCriterion identifier,
+        boolean allVersions
 ) {
     public static final int DEFAULT_LIMIT = 50;
     public static final int MAX_LIMIT = 200;
+
+    /** {@code <type>.<format>.<version>}, e.g. {@code learcredential.employee.w3c.4}. */
+    private static final Pattern VERSIONED_CONFIGURATION_ID = Pattern.compile("(.+)\\.[0-9]+");
 
     public IssuanceQuery {
         lifeCycleStatuses = lifeCycleStatuses == null || lifeCycleStatuses.isEmpty()
@@ -51,6 +60,15 @@ public record IssuanceQuery(
         if (subject != null && identifier != null) {
             throw new IllegalArgumentException("A search is by name or by identifier, not both");
         }
+        if (allVersions && credentialConfigurationId == null) {
+            throw new IllegalArgumentException("Every version of which catalogue entry?");
+        }
+    }
+
+    /** A page of the search, of the catalogue entry exactly as it is given. */
+    public IssuanceQuery(Set<CredentialStatusEnum> lifeCycleStatuses, String credentialConfigurationId, String tenant,
+                         int limit, PageCursor cursor, String subject, SearchIdentifierCriterion identifier) {
+        this(lifeCycleStatuses, credentialConfigurationId, tenant, limit, cursor, subject, identifier, false);
     }
 
     /** A page of the listing or of the search by name. */
@@ -71,17 +89,30 @@ public record IssuanceQuery(
             throw new IllegalStateException("The query does not search by identifier");
         }
         return new IssuanceQuery(lifeCycleStatuses, credentialConfigurationId, tenant, limit, cursor, subject,
-                identifier.fingerprinted(fingerprint));
+                identifier.fingerprinted(fingerprint), allVersions);
     }
 
     /** Without the text searched, which is personal data and may only reach the audit trail (AD-5). */
     @Override
     public String toString() {
         return "IssuanceQuery[lifeCycleStatuses=" + lifeCycleStatuses
-                + ", credentialConfigurationId=" + credentialConfigurationId
+                + ", credentialConfigurationId=" + credentialConfigurationId + ", allVersions=" + allVersions
                 + ", tenant=" + tenant + ", limit=" + limit + ", cursor=" + (cursor != null)
                 + ", subject=" + (subject == null ? "none" : "<redacted>")
                 + ", identifier=" + identifier + "]";
+    }
+
+    /**
+     * The catalogue entry without its version ({@code learcredential.employee.w3c} for
+     * {@code learcredential.employee.w3c.4}) when the query asks for {@link #allVersions()}, so the processes
+     * issued with another version of the same type and format are kept too. Empty when it does not, or when the
+     * entry has no version: it is then compared as it is.
+     */
+    public Optional<String> versionlessCredentialConfigurationId() {
+        return Optional.ofNullable(allVersions ? credentialConfigurationId : null)
+                .map(VERSIONED_CONFIGURATION_ID::matcher)
+                .filter(Matcher::matches)
+                .map(matcher -> matcher.group(1));
     }
 
     /** The first page with no filters. */
@@ -100,6 +131,9 @@ public record IssuanceQuery(
         }
         if (credentialConfigurationId != null) {
             filters.put("credential_configuration_id", credentialConfigurationId);
+        }
+        if (allVersions) {
+            filters.put("all_versions", true);
         }
         if (tenant != null) {
             filters.put("tenant", tenant);
@@ -121,7 +155,8 @@ public record IssuanceQuery(
      * it was given for. The page size is not part of it: a client may change it between pages. The text of
      * a search by name counts in its compared form, and only when there is one, so the cursors of the
      * listing do not change. An identifier counts by its fingerprint, never by its value: an unkeyed hash of a
-     * DNI in a cursor could be reversed by trying them all.
+     * DNI in a cursor could be reversed by trying them all. All the versions count only when they are asked for,
+     * so the cursors of the other queries do not change.
      *
      * @throws IllegalStateException for a search by identifier that has not been fingerprinted yet
      */
@@ -132,6 +167,7 @@ public record IssuanceQuery(
                 .collect(Collectors.joining(","));
         String canonical = "life_cycle_status=" + states
                 + "\ncredential_configuration_id=" + Objects.toString(credentialConfigurationId, "")
+                + (allVersions ? "\nall_versions=true" : "")
                 + "\ntenant=" + Objects.toString(tenant, "")
                 + (subject == null ? "" : "\nsubject=" + SubjectSearch.normalize(subject))
                 + (identifier == null ? "" : "\nidentifier_type=" + identifier.type()

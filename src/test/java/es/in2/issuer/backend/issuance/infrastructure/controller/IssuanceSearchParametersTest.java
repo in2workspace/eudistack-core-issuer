@@ -34,6 +34,19 @@ class IssuanceSearchParametersTest {
     }
 
     @Test
+    void allVersions_isABoolean_ofAnEntry() {
+        String entry = "{\"subject\": \"garcia\", \"credential_configuration_id\": \"doctor.sd.1\"";
+
+        assertThat(IssuanceSearchParameters.toQuery(entry + "}").allVersions()).isFalse();
+        assertThat(IssuanceSearchParameters.toQuery(entry + ", \"all_versions\": false}").allVersions()).isFalse();
+        assertThat(IssuanceSearchParameters.toQuery(entry + ", \"all_versions\": true}").allVersions()).isTrue();
+        assertThat(violations(entry + ", \"all_versions\": \"true\"}"))
+                .extracting(Violation::field).containsExactly("all_versions");
+        assertThat(violations("{\"subject\": \"garcia\", \"all_versions\": true}"))
+                .extracting(Violation::field).containsExactly("all_versions");
+    }
+
+    @Test
     void theDefaultPageSize_isTheListingOne() {
         assertThat(IssuanceSearchParameters.toQuery("{\"subject\": \"garcia\"}").limit())
                 .isEqualTo(IssuanceQuery.DEFAULT_LIMIT);
