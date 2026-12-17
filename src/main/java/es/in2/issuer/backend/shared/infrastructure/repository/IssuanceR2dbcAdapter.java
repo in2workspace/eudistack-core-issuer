@@ -19,6 +19,7 @@ import reactor.core.publisher.Mono;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -84,8 +85,14 @@ public class IssuanceR2dbcAdapter implements IssuancePort {
         }
         if (query.credentialConfigurationId() != null) {
             // The catalogue entry is stored in credential_type (EUD-255 §5 of the prd).
-            sql.append(" AND credential_type = :credentialConfigurationId");
-            binds.put("credentialConfigurationId", query.credentialConfigurationId());
+            Optional<String> versionless = query.versionlessCredentialConfigurationId();
+            if (versionless.isPresent()) {
+                sql.append(" AND regexp_replace(credential_type, '\\.[0-9]+$', '') = :versionlessConfigurationId");
+                binds.put("versionlessConfigurationId", versionless.get());
+            } else {
+                sql.append(" AND credential_type = :credentialConfigurationId");
+                binds.put("credentialConfigurationId", query.credentialConfigurationId());
+            }
         }
         String subject = query.subject();
         if (subject != null) {
