@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.20.0] - 2026-12-18
+
 ### Changed (EUD-406, version 3.20.0)
 
 - **EUD-406 — Any delivery mode for any type** (EUD-254 design 1.1 AD-9). The schema ceiling is the three modes, `email`, `ui` and `direct`, for every known type, whether bound to its holder or not; what a tenant offers is still its catalogue entry. A type bound to its holder is no longer refused `direct` with 409 `delivery_mode_not_eligible`, a tenant administrator may save `direct` for it in the catalogue, and an entry filled from its type file gets the three modes. A mode the tenant does not offer is still 409.
@@ -48,6 +50,8 @@ It can happen again: with this version, a tenant created afterwards, or an emplo
 - **EUD-390 — CI**: the shared workflows of `eudistack-devops-workflows` build every PR in public mode without any secret (an import of `com.eudistack.auditoria` in `src/main` or `src/test` fails it) and in full mode only on PRs of this repository; `cd-dev.yml` and `release.yml` pass `enable-audit: true`, so DEV, STG and PRO images are built with the starter and their JAR is checked before it is published.
 
 **Deploy note (EUD-390):** the shared workflows are merged (in2workspace/eudistack-devops-workflows#7) and `pr.yml`, `cd-dev.yml`, `release.yml` and `codeql.yml` point at their merge commit `9c891b0`. `AUDIT_REQUIRED=true` goes to DEV and STG through the IaC once the new image runs there. Import the project in the IDE with `enableAudit=true` (credentials in `~/.gradle/gradle.properties`) to see `src/audit`.
+
+## [Unreleased]
 
 ### Added (tenant power domain, version 3.17.0)
 
