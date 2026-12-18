@@ -80,13 +80,8 @@ public class IssuanceEntity {
     @Nullable
     private Instant deliveryAttemptedAt;
 
-    // EUD-168 AD-8/AD-9: cnf claim for the two machine LEARCredential types exempt from
-    // ADR-110, sourced from the issuance request's holder_key and read back by the Wallet
-    // leg's Credential Endpoint request, where no key proof will ever arrive to replace it.
-    // Null for every other credential type (V12 migration).
-    @Column("holder_cnf")
-    @Nullable
-    private String holderCnf;
+    // holder_cnf (V14) is no longer mapped (EUD-254 AD-10): the holder key is never stored, and the
+    // column is dropped by a later migration, one version after this one.
 
     // Optimistic locking (V11, SD-04/EUD-225): every write to this row follows
     // find -> validateTransition -> mutate -> save with no version check in between.

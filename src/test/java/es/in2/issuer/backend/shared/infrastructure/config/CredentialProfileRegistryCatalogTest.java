@@ -70,9 +70,17 @@ class CredentialProfileRegistryCatalogTest {
         assertThat(custom.bindingTypeOf("sample.sd.1")).isEqualTo(BindingType.KEY);
     }
 
+    /**
+     * EUD-406 (EUD-254 AD-8): the machine type declares its binding like any other, so it is a key. The
+     * former shape, {@code cnf_required} without binding methods, no longer loads (ES-03).
+     */
     @Test
-    void bindingTypeOf_withoutBindingType_cnfRequiredWithoutMethodsIsAKey() {
-        CredentialProfileRegistry custom = registryOf("\"cnf_required\": true", "learcredential.machine.sd.1");
+    void bindingTypeOf_withoutBindingType_theBoundMachineTypeIsAKey() {
+        CredentialProfileRegistry custom = registryOf("""
+                "cryptographic_binding_methods_supported": ["did:key"],
+                "proof_types_supported": {"jwt": {"proof_signing_alg_values_supported": ["ES256"]}},
+                "cnf_required": true
+                """, "learcredential.machine.sd.1");
 
         assertThat(custom.bindingTypeOf("learcredential.machine.sd.1")).isEqualTo(BindingType.KEY);
     }

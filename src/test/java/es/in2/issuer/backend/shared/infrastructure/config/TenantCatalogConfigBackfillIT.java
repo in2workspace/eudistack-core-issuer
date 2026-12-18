@@ -64,7 +64,8 @@ class TenantCatalogConfigBackfillIT extends PostgresIntegrationBase {
 
         CatalogEntry doctorId = entry(TENANT_A, "doctorid.sd.1");
         assertThat(doctorId.schemaUri()).isEqualTo("https://registry.eudistack.net/schemas/doctorid/1.0.0/dc+sd-jwt");
-        assertThat(doctorId.deliveryModes()).containsExactlyInAnyOrder(DeliveryMode.EMAIL, DeliveryMode.UI);
+        // EUD-406 (EUD-254 AD-9): the ceiling of a bound type is the three modes as well.
+        assertThat(doctorId.deliveryModes()).containsExactlyInAnyOrder(DeliveryMode.values());
         assertThat(doctorId.validity()).isEqualTo(new CatalogEntry.Validity(36500, false, null));
         assertThat(doctorId.subject().fields()).containsExactly(ClaimPath.of("givenName"), ClaimPath.of("familyName"));
         // W3 of the EUD-323 review: completing a row from its type file is not a change, its version stays.

@@ -94,15 +94,13 @@ class TenantDeliveryModesMigrationIT extends PostgresIntegrationBase {
 
     /**
      * F5 (security review): the migration guard validates only the CSV shape and that the
-     * catalog isn't empty -- not the schema ceiling. A legacy value above the ceiling for a
-     * bound type (the single fixture profile here requires holder binding, so its ceiling is
-     * {@code {email, ui}}) passes the guard and is backfilled verbatim. This is not
-     * exploitable: the runtime intersection (getCatalog(), DeliveryEligibilityResolver,
-     * IssuanceWorkflowImpl) always re-applies the live ceiling, so the out-of-ceiling value
-     * is stored but never honoured or shown as eligible.
+     * catalog isn't empty -- not the schema ceiling. A legacy value is backfilled verbatim and
+     * the runtime intersection (getCatalog(), DeliveryEligibilityResolver, IssuanceWorkflowImpl)
+     * re-applies the live ceiling. Since EUD-406 (EUD-254 AD-9) that ceiling is the three modes
+     * for a bound type too, so {@code direct,email} on the bound fixture profile is kept whole.
      */
     @Test
-    void migration_backfillsOutOfCeilingLegacyValue_butResolverIntersectsItAway() {
+    void migration_backfillsLegacyValueVerbatim_andResolverKeepsWhatIsWithinTheCeiling() {
         String tenant = "migration-out-of-ceiling";
         String configId = configId();
         createSchemaAndMigrateTo(tenant, "12");
@@ -119,7 +117,7 @@ class TenantDeliveryModesMigrationIT extends PostgresIntegrationBase {
         CredentialCatalogEntryDto entry = catalog.stream()
                 .filter(e -> e.credentialConfigurationId().equals(configId))
                 .findFirst().orElseThrow();
-        assertThat(entry.deliveryModes()).containsExactly("email");
+        assertThat(entry.deliveryModes()).containsExactlyInAnyOrder("direct", "email");
     }
 
     /**

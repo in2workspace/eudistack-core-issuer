@@ -298,8 +298,8 @@ class AttestationCatalogHttpIT extends PostgresIntegrationBase {
                 .consumeWith(conformsTo("CatalogEntry"))
                 .jsonPath("$.schema_uri").isEqualTo(DOCTORID_URI)
                 .jsonPath("$.enabled").isEqualTo(true)
-                .jsonPath("$.delivery_modes[0]").isEqualTo("email")
-                .jsonPath("$.delivery_modes[1]").isEqualTo("ui")
+                // EUD-406 (EUD-254 AD-9): the ceiling of a bound type is the three modes as well.
+                .jsonPath("$.delivery_modes").value(org.hamcrest.Matchers.containsInAnyOrder("direct", "email", "ui"))
                 .jsonPath("$.validity.default_days").isEqualTo(36500)
                 .jsonPath("$.validity.requester_can_set_dates").isEqualTo(false)
                 .jsonPath("$.subject.fields[0][0]").isEqualTo("givenName")

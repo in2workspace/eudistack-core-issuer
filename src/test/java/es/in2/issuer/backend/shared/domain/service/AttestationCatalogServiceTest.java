@@ -288,7 +288,8 @@ class AttestationCatalogServiceTest {
                 .assertNext(entry -> {
                     assertThat(entry.isFilled()).isTrue();
                     assertThat(entry.schemaUri()).isEqualTo(DOCTORID_URI);
-                    assertThat(entry.deliveryModes()).containsExactlyInAnyOrder(DeliveryMode.EMAIL, DeliveryMode.UI);
+                    // EUD-406 (EUD-254 AD-9): the ceiling of any type is the three modes.
+                    assertThat(entry.deliveryModes()).containsExactlyInAnyOrder(DeliveryMode.values());
                     assertThat(entry.validity()).isEqualTo(new CatalogEntry.Validity(36500, false, null));
                     assertThat(entry.subject().fields())
                             .containsExactly(ClaimPath.of("givenName"), ClaimPath.of("familyName"));

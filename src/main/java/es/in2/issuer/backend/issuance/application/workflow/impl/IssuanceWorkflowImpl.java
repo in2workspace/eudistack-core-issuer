@@ -22,7 +22,6 @@ import es.in2.issuer.backend.shared.domain.model.dto.CredentialOfferResult;
 import es.in2.issuer.backend.issuance.domain.model.dto.IssuanceRequest;
 import es.in2.issuer.backend.issuance.domain.model.dto.IssuanceResponse;
 import es.in2.issuer.backend.shared.domain.model.dto.credential.CredentialStatus;
-import es.in2.issuer.backend.shared.domain.model.dto.credential.HolderCnfJson;
 import es.in2.issuer.backend.shared.domain.model.dto.credential.profile.CredentialProfile;
 import es.in2.issuer.backend.shared.domain.model.entities.Issuance;
 import es.in2.issuer.backend.shared.domain.model.enums.CredentialStatusEnum;
@@ -42,7 +41,6 @@ import es.in2.issuer.backend.issuance.domain.model.OfferGrantType;
 import es.in2.issuer.backend.issuance.domain.model.RequestedValidity;
 import es.in2.issuer.backend.shared.domain.model.catalog.CatalogEntry;
 import es.in2.issuer.backend.shared.domain.model.dto.ValidityWindow;
-import es.in2.issuer.backend.shared.domain.model.dto.credential.profile.HolderBindingExemption;
 import es.in2.issuer.backend.shared.domain.service.SchemaDeliveryCeiling;
 import es.in2.issuer.backend.shared.domain.exception.DeliveryModeNotEligibleException;
 import es.in2.issuer.backend.issuance.domain.exception.DeliveryFailedException;
@@ -335,7 +333,7 @@ public class IssuanceWorkflowImpl implements IssuanceWorkflow {
                 // Whatever the mode: the direct mode builds no offer and ignores a valid grant.
                 .doOnNext(mode -> OfferGrantType.fromRequest(request.grantType()))
                 .flatMap(mode -> credentialTerms(configId, requestedValidity)
-                        .map(terms -> new CheckedDelivery(mode, holderCnf(configId, profile, request), terms)));
+                        .map(terms -> new CheckedDelivery(mode, holderCnf(mode, profile, request), terms)));
 
         return auditTrail.withCorrelationId(processId, auditTrail.stageOnError(checks,
                         error -> requestRefusal(processId, request, error)))
@@ -343,7 +341,7 @@ public class IssuanceWorkflowImpl implements IssuanceWorkflow {
                         publicIssuerBaseUrl, checked.mode(), checked.cnf(), checked.terms()));
     }
 
-    /** What the checks after the permission accepted: the mode, the holder key of an exempt type and the terms. */
+    /** What the checks after the permission accepted: the mode, the holder key of a direct delivery and the terms. */
     private record CheckedDelivery(DeliveryMode mode, Map<String, Object> cnf, CredentialTerms terms) {
     }
 
@@ -354,21 +352,33 @@ public class IssuanceWorkflowImpl implements IssuanceWorkflow {
     }
 
     /**
-     * Scoped exception (AD-8): the machine LEARCredential types keep a cnf even though their schema
-     * declares no binding, sourced from the request holder_key. Not gated on the direct mode -- with
-     * proof_types_supported gone no key proof arrives through the wallet flow either, so the request is
-     * the only source of a holder key there is.
-     *
-     * <p>Gated on !profile.requiresHolderBinding() as well as the id prefix (F4/S4): the prefix match alone
-     * would also fire for a future profile of the same family that recovers proof_types_supported, which
-     * would make holder_key required again for a type the schema now binds through a real key proof --
-     * exactly the invariant AD-9 exists to protect. HolderKey.fromRequest takes the public JWK only
-     * (code-review F1a/D3): kid/x5c carry no key material this path -- no wallet, no OID4VCI proof -- could
-     * ever verify.
+     * Step 12 of the issuance checks, the holder key (EUD-254 design 1.1, AD-8): the binding depends on
+     * the delivery mode, not on the credential type.
+     * <ul>
+     *   <li>{@code email} or {@code ui}: the attestation is bound to the key the wallet proves when it
+     *       redeems the offer, so a {@code holder_key} is refused whatever the type -- nobody must believe
+     *       the attestation will carry it.</li>
+     *   <li>{@code direct} on a type bound to its holder: {@code holder_key} is required, an EC P-256
+     *       public JWK ({@link HolderKey#fromRequest}).</li>
+     *   <li>{@code direct} on an unbound type: there is nothing to bind, and a {@code holder_key} is
+     *       ignored, as before (the contract does not define this case).</li>
+     * </ul>
+     * No key to bind is {@code null}, as {@link CredentialSignerWorkflow#signCredential} takes it.
      */
-    private static Map<String, Object> holderCnf(String configId, CredentialProfile profile, IssuanceRequest request) {
-        return HolderBindingExemption.isExempt(configId) && !profile.requiresHolderBinding()
+    private static Map<String, Object> holderCnf(DeliveryMode mode, CredentialProfile profile, IssuanceRequest request) {
+        if (!mode.isDirect() && hasHolderKey(request)) {
+            throw new InvalidHolderKeyException("invalid holder_key: it is not accepted with the "
+                    + mode.value + " delivery mode, where the attestation is bound to the key the wallet "
+                    + "proves when it redeems the offer");
+        }
+        return mode.isDirect() && profile.requiresHolderBinding()
                 ? HolderKey.fromRequest(request.holderKey()).cnf() : null;
+    }
+
+    /** A {@code holder_key} member present in the request, whatever its value: JSON {@code null} counts as absent. */
+    private static boolean hasHolderKey(IssuanceRequest request) {
+        JsonNode holderKey = request.holderKey();
+        return holderKey != null && !holderKey.isNull() && !holderKey.isMissingNode();
     }
 
     /**
@@ -376,13 +386,9 @@ public class IssuanceWorkflowImpl implements IssuanceWorkflow {
      * dispatched or persisted.
      *
      * <p>Eligibility resolves as {@code tenant configuration ∩ schema ceiling}, with the ceiling as the
-     * default when no configuration exists. The ceiling ({@link SchemaDeliveryCeiling}) derives from
-     * {@code proof_types_supported}, the single signal of holder binding (ADR-110): direct delivery has
-     * no wallet and therefore no proof-of-possession, so a bound type cannot be delivered that way.
-     *
-     * <p>The intersection is what makes this a ceiling rather than a default. Tenant configuration can
-     * only narrow it -- a stored configuration listing {@code direct} for a bound type, written before
-     * this rule existed, is intersected away instead of honoured.
+     * default when no configuration exists. The ceiling ({@link SchemaDeliveryCeiling}) is the three
+     * modes for every type, bound or not (EUD-254 design 1.1, AD-9): {@code direct} on a bound type is
+     * decided by the holder key check, not here.
      *
      * <p>This decides mode eligibility only. Whether a holder key is present and well-formed is a
      * separate, request-level check made right after in {@link #performIssuanceFlow}; keeping that order
@@ -428,7 +434,7 @@ public class IssuanceWorkflowImpl implements IssuanceWorkflow {
                                                    Map<String, Object> cnf, CredentialTerms terms) {
         return mode.isDirect()
                 ? executeDirectDelivery(processId, request, bearerToken, publicIssuerBaseUrl, cnf, terms)
-                : executeWalletDelivery(processId, request, publicIssuerBaseUrl, mode, cnf, terms);
+                : executeWalletDelivery(processId, request, publicIssuerBaseUrl, mode, terms);
     }
 
     private Mono<IssuanceResponse> executeDirectDelivery(String processId, IssuanceRequest request, String bearerToken,
@@ -448,8 +454,8 @@ public class IssuanceWorkflowImpl implements IssuanceWorkflow {
     /** The credential offer, by email or returned to the interface. */
     private Mono<IssuanceResponse> executeWalletDelivery(String processId, IssuanceRequest request,
                                                          String publicIssuerBaseUrl, DeliveryMode mode,
-                                                         Map<String, Object> cnf, CredentialTerms terms) {
-        return performOid4VciIssuance(processId, request, publicIssuerBaseUrl, mode.value, cnf, terms)
+                                                         CredentialTerms terms) {
+        return performOid4VciIssuance(processId, request, publicIssuerBaseUrl, mode.value, terms)
                 .map(offer -> IssuanceResponse.builder()
                         .credentialOfferUri(offer.credentialOfferUri())
                         .deliveryResults(List.of(DeliveryResult.dispatched(mode.value)))
@@ -461,8 +467,9 @@ public class IssuanceWorkflowImpl implements IssuanceWorkflow {
     private record Oid4VciLegResult(String credentialOfferUri, String issuanceId) {}
 
     /**
-     * {@code cnf} is only ever non-null here for an AD-8 exempt type (F4), and only ever jwk-shaped for
-     * one (kid/x5c never reach this leg -- see {@link es.in2.issuer.backend.issuance.domain.model.HolderKey}).
+     * {@code cnf} is only ever non-null here for a type bound to its holder, from the {@code holder_key} of
+     * the request (EUD-254 step 12), and only ever jwk-shaped (kid/x5c never reach this leg -- see
+     * {@link es.in2.issuer.backend.issuance.domain.model.HolderKey}).
      * Deriving the did:key from it (delegated to {@link HolderDidFallbackAuditor}, shared with
      * {@link Oid4VciCredentialWorkflowImpl}'s wallet leg) is what lets the direct leg enforce the same
      * cnf-mandatee.id invariant the wallet leg already does from a key proof (F2).
@@ -496,8 +503,8 @@ public class IssuanceWorkflowImpl implements IssuanceWorkflow {
                                 // or own key): the same dependency as the signature, so the same 503 (EUD-254 AC-03).
                                 .onErrorMap(failedAt(DeliveryErrorCode.SIGNING_FAILED))
                                 .map(enrichedDataSet -> {
-                                    // AD-8 exempt types take no key proof (F2, S2): derive the holder DID
-                                    // from the cnf.jwk the exemption already resolved, so cnf and
+                                    // The direct leg takes no key proof (F2, S2): derive the holder DID
+                                    // from the cnf.jwk of the holder_key, so cnf and
                                     // mandatee.id agree on the same key pair -- the same invariant the
                                     // wallet leg enforces via Oid4VciCredentialWorkflowImpl.
                                     String holderDid = holderDidFallbackAuditor.deriveFromJwkCnf(
@@ -523,7 +530,7 @@ public class IssuanceWorkflowImpl implements IssuanceWorkflow {
                                                                 Issuance issuance = buildDirectIssuanceEntity(
                                                                         issuanceId, configId, credentialFormat,
                                                                         buildResult, enrichedWithStatus, organizationOf(request),
-                                                                        request.email(), DeliveryMode.DIRECT.value, finalStatus, cnf);
+                                                                        request.email(), DeliveryMode.DIRECT.value, finalStatus);
                                                                 // The process is created and delivered at once, so IssuanceRequested and
                                                                 // IssuanceCompleted commit with it (RQ-01, EC-10): a failed outbox insert
                                                                 // rolls the issuance back and fails the delivery as persistence_failed.
@@ -608,7 +615,7 @@ public class IssuanceWorkflowImpl implements IssuanceWorkflow {
 
     private Mono<Oid4VciLegResult> performOid4VciIssuance(String processId, IssuanceRequest request,
                                                            String publicIssuerBaseUrl, String oid4vciDelivery,
-                                                           Map<String, Object> cnf, CredentialTerms terms) {
+                                                           CredentialTerms terms) {
         String configId = request.credentialConfigurationId();
         CredentialProfile profile = credentialProfileRegistry.getByConfigurationId(configId);
         String grantType = OfferGrantType.fromRequest(request.grantType()).value();
@@ -616,16 +623,14 @@ public class IssuanceWorkflowImpl implements IssuanceWorkflow {
         return buildCredential(profile, request, terms)
                 .flatMap(buildResult -> {
                     UUID issuanceId = UUID.randomUUID();
-                    // The cnf travels on the row, not in this request: the wallet legs sign in a
-                    // later request to the Credential Endpoint, where the holder key of an exempt
-                    // type has no other source (AD-8).
+                    // No holder key on the row (EUD-254 AD-8, AD-10): the wallet legs are bound to the
+                    // key the wallet proves at the Credential Endpoint.
                     Issuance issuance = buildIssuanceEntity(
                             issuanceId,
                             request,
                             profile,
                             buildResult,
                             oid4vciDelivery,
-                            cnf,
                             grantType);
 
                     // The draft and its IssuanceRequested commit together: a failed outbox insert is a
@@ -732,7 +737,6 @@ public class IssuanceWorkflowImpl implements IssuanceWorkflow {
             CredentialProfile profile,
             CredentialBuildResult buildResult,
             String delivery,
-            Map<String, Object> cnf,
             String grantType) {
 
         return Issuance.builder()
@@ -749,7 +753,6 @@ public class IssuanceWorkflowImpl implements IssuanceWorkflow {
                 .delivery(delivery)
                 .grantType(grantType)
                 .credentialOfferRefreshToken(UUID.randomUUID().toString())
-                .holderCnf(HolderCnfJson.write(cnf))
                 .build();
     }
 
@@ -770,8 +773,7 @@ public class IssuanceWorkflowImpl implements IssuanceWorkflow {
     private Issuance buildDirectIssuanceEntity(UUID issuanceId, String credentialType, String credentialFormat,
                                                 CredentialBuildResult buildResult, String enrichedDataSet,
                                                 String organizationIdentifier,
-                                                String email, String delivery, CredentialStatusEnum status,
-                                                Map<String, Object> cnf) {
+                                                String email, String delivery, CredentialStatusEnum status) {
         return Issuance.builder()
                 .issuanceId(issuanceId)
                 .credentialStatus(status)
@@ -786,7 +788,6 @@ public class IssuanceWorkflowImpl implements IssuanceWorkflow {
                 .delivery(delivery)
                 .grantType(AUTHORIZATION_CODE)
                 .credentialOfferRefreshToken(UUID.randomUUID().toString())
-                .holderCnf(HolderCnfJson.write(cnf))
                 .build();
     }
 
