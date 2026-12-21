@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`credential_deleted` marks the list (UX review CGCOM, point 6)**: when a wallet rejects an attestation it already received, the process is withdrawn and the attestation's position in the status list is marked in the same transaction (`RevocationWorkflow.withdrawDeliveredDraft`), with a `Revocation` audit event of origin `WalletNotification`. Before, the process was withdrawn first and the revocation, which only accepts `VALID`, failed silently: the list was never marked (EUD-4 prd §3.4, AC-11; EUD-329 tech-debt). A draft never delivered (no list position) is only withdrawn. If the list or the withdrawal fails, nothing changes and no `WalletNotificationReceived` is staged. `credential_failure` (no decision in time) is unchanged: the process stays a draft so the holder can get a new offer.
 
+### Changed (hotfix/cgcom-ux-improvements, pending client approval)
+
+- **One display name, "DoctorID"** (`doctorid.sd.1`), in English and Spanish, and the Spanish claim labels in sentence case ("Número de colegiado", "Colegio de médicos", "Habilitado para ejercer"). Changed in the vendored copies of this repo (`dev-tools/credentials/profiles`, test catalogue).
+- **CGCOM logo in the emails** (`email-branding.yaml`, tenant `cgcom`), with the PNG of `eudistack-platform-assets`.
+
+**Deploy note (DoctorID name):** the Issuer reads the profiles from `CREDENTIAL_PROFILES_PATH` (EFS, `/mnt/efs/schemas`), not from this repo, and loads them at start-up. Their source is `eudistack-platform-dev/dev-tools/schemas`, changed in the same hotfix. In each environment: merge that change, run `efs-files-sync` for `issuer-core` (nothing runs it on merge), then deploy this version. The display name is not stored in the database, so no catalogue entry has to be updated.
+
 ### Changed (EUD-406, version 3.20.0)
 
 - **EUD-406 — Any delivery mode for any type** (EUD-254 design 1.1 AD-9). The schema ceiling is the three modes, `email`, `ui` and `direct`, for every known type, whether bound to its holder or not; what a tenant offers is still its catalogue entry. A type bound to its holder is no longer refused `direct` with 409 `delivery_mode_not_eligible`, a tenant administrator may save `direct` for it in the catalogue, and an entry filled from its type file gets the three modes. A mode the tenant does not offer is still 409.
