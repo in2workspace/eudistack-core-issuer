@@ -256,8 +256,6 @@ class CatalogEntryValidatorTest {
                         List.of("email", "carrier-pigeon")), List.of("delivery_modes[1]")),
                 Arguments.of("repeated delivery mode (uniqueItems)", (UnaryOperator<Input>) in -> in.withModes(
                         List.of("email", "ui", "email")), List.of("delivery_modes[2]")),
-                Arguments.of("delivery mode above the schema ceiling (D8)", (UnaryOperator<Input>) in -> in.withModes(
-                        List.of("email", "direct")), List.of("delivery_modes[1]")),
                 Arguments.of("default_days below 1", (UnaryOperator<Input>) in -> in.withValidity(
                         new ValidityInput(0, false, null, null)), List.of("validity.default_days")),
                 Arguments.of("max_days below 1", (UnaryOperator<Input>) in -> in.withValidity(
@@ -347,12 +345,12 @@ class CatalogEntryValidatorTest {
     }
 
     @Test
-    void validateForReplace_withAModeAboveTheCeiling_isABadRequest() {
-        CatalogConfigurationException thrown = catchBusiness(() ->
-                validator.validateForReplace(DOCTORID, doctorId().withModes(List.of("direct")).toInput()));
+    void validateForReplace_withDirectOnABoundType_isAccepted() {
+        // EUD-406 (EUD-254 AD-9): the schema ceiling is the three modes for any type; direct on a bound
+        // type is decided at issuance by the holder key (step 12), not refused when configuring it.
+        CatalogEntry entry = validator.validateForReplace(DOCTORID, doctorId().withModes(List.of("direct")).toInput());
 
-        assertThat(thrown.code()).isEqualTo("BAD_REQUEST");
-        assertThat(thrown.violations()).extracting(Violation::field).containsExactly("delivery_modes[0]");
+        assertThat(entry.deliveryModes()).containsExactly(DeliveryMode.DIRECT);
     }
 
     @Test

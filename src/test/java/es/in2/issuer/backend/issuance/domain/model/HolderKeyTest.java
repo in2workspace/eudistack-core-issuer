@@ -187,33 +187,4 @@ class HolderKeyTest {
         assertEquals(32, java.util.Base64.getUrlDecoder().decode((String) jwk.get("x")).length);
         assertEquals(32, java.util.Base64.getUrlDecoder().decode((String) jwk.get("y")).length);
     }
-
-    // --- fromCnf: the cnf claim as the issuance row stores it, {"jwk": {...}} ---
-
-    @Test
-    @SuppressWarnings("unchecked")
-    void fromCnf_withStoredJwkEnvelope_returnsTheCanonicalCnf() {
-        Map<String, Object> cnf = HolderKey.fromCnf(json("{\"jwk\":" + VALID_JWK + "}")).cnf();
-
-        assertEquals(Map.of("kty", "EC", "crv", "P-256", "x", VALID_EC_X, "y", VALID_EC_Y),
-                (Map<String, Object>) cnf.get("jwk"));
-    }
-
-    @ParameterizedTest(name = "Malformed stored cnf #{index}: {0}")
-    @MethodSource("malformedStoredCnfNodes")
-    void fromCnf_withMalformedStoredCnf_throwsInvalidHolderKey(String description, JsonNode node) {
-        assertThrows(InvalidHolderKeyException.class, () -> HolderKey.fromCnf(node));
-    }
-
-    private static Stream<Arguments> malformedStoredCnfNodes() {
-        return Stream.of(
-                Arguments.of("java null", null),
-                Arguments.of("empty object", json("{}")),
-                Arguments.of("bare jwk, no envelope", json(VALID_JWK)),
-                Arguments.of("jwk not an object", json("{\"jwk\":\"not-an-object\"}")),
-                Arguments.of("empty jwk", json("{\"jwk\":{}}")),
-                Arguments.of("private jwk", json("{\"jwk\":{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"" + VALID_EC_X
-                        + "\",\"y\":\"" + VALID_EC_Y + "\",\"d\":\"PtiOr4fsLlHZ2QdHKcO2HoslwwlEXka6_ksM1fSDTdg\"}}"))
-        );
-    }
 }

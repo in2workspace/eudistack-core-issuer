@@ -93,8 +93,8 @@ class IssuanceWorkflowImplTest {
 
     private static final String BASE_URL = "https://test.example/issuer";
     private static final String CONFIG_ID = "learcredential.employee.w3c.4";
-    /** One of the two types exempted from ADR-110 by AD-8: cnf sourced from the request holder_key. */
-    private static final String EXEMPT_CONFIG_ID = "learcredential.machine.w3c.3";
+    /** A machine type: bound to its holder like any other since EUD-406 (EUD-254 AD-8). */
+    private static final String MACHINE_CONFIG_ID = "learcredential.machine.w3c.3";
     private static final String BEARER_TOKEN = "Bearer operator-access-token";
     private static final String EMAIL = "test@example.com";
     private static final String TENANT_ID = "sandbox";
@@ -166,7 +166,7 @@ class IssuanceWorkflowImplTest {
         lenient().when(transactionalOperator.transactional(any(Mono.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
         // Identity by default (F2): bindHolderDid only matters to the tests asserting on
-        // mandatee.id/cnf coherence for an AD-8 exempt type; everyone else just needs the dataSet
+        // mandatee.id/cnf coherence of a direct delivery; everyone else just needs the dataSet
         // to survive the call unchanged.
         lenient().when(genericCredentialBuilder.bindHolderDid(anyString(), anyString()))
                 .thenAnswer(invocation -> invocation.getArgument(0));
@@ -1231,45 +1231,85 @@ class IssuanceWorkflowImplTest {
         verify(searchIdentifierIndexer).saveWithFingerprints(argThat(i -> i.getCredentialStatus() == CredentialStatusEnum.ISSUED));
     }
 
+    /**
+     * EUD-406 AC-05 (EUD-254 step 12, AD-9). The ceiling no longer takes {@code direct} away from a bound
+     * type: there the request holder key is the only source of the cnf, so a missing one is a bad
+     * request answered before anything is created, and its refusal leaves its trace.
+     */
     @Test
-    void directDeliveryOfBoundTypeShouldBeRejectedByTheSchemaCeiling() {
+    void directDeliveryOfBoundTypeWithoutHolderKeyShouldFailWith400AndCreateNothing() {
         JsonNode payload = new ObjectMapper().createObjectNode();
         IssuanceRequest request = new IssuanceRequest(CONFIG_ID, payload, "direct", EMAIL, null);
-        CredentialProfile profile = CredentialProfile.builder()
-                .credentialConfigurationId(CONFIG_ID)
-                .format("jwt_vc_json")
-                .cnfRequired(true)
-                .credentialDefinition(CredentialProfile.CredentialDefinition.builder()
-                        .type(List.of("VerifiableCredential", "LEARCredentialEmployee"))
-                        .build())
-                .build();
+
+        when(credentialProfileRegistry.getByConfigurationId(CONFIG_ID)).thenReturn(profileBound());
+        when(payloadSchemaValidator.validate(CONFIG_ID, payload)).thenReturn(Mono.empty());
+        when(powerAuthorizationService.authorizeIssuance(any(), any(), any(), any(), any())).thenReturn(Mono.just(ISSUANCE_AUTHORIZATION));
+        when(issuanceMetrics.startTimer()).thenReturn(Timer.start(new SimpleMeterRegistry()));
+
+        StepVerifier.create(withTenant(workflow.issueCredential("p", request, BEARER_TOKEN, BASE_URL)))
+                .expectErrorMatches(e -> e instanceof InvalidHolderKeyException
+                        && e.getMessage().contains("direct delivery mode"))
+                .verify();
+
+        AuditEntry refused = auditTrail.stagedInNewTransaction().getFirst();
+        assertEquals(AuditResult.DENIED, refused.result());
+        assertEquals("InvalidRequestData", refused.reason());
+        verifyNoInteractions(issuanceService, searchIdentifierIndexer, credentialOfferService,
+                credentialSignerWorkflow, statusListWorkflow);
+    }
+
+    /**
+     * EUD-406 AC-12 (EUD-254 step 12). A bound type delivered direct with a valid EC P-256 public key is
+     * issued and signed with the cnf of that key, its holder DID bound into mandatee.id.
+     */
+    @Test
+    void directDeliveryOfBoundTypeWithHolderKeyShouldSignWithCnfAndPersist() {
+        JsonNode payload = new ObjectMapper().createObjectNode();
+        IssuanceRequest request = new IssuanceRequest(CONFIG_ID, payload, "direct", EMAIL, null, holderKeyJwk());
+        CredentialProfile profile = profileBound();
+        CredentialBuildResult buildResult = buildResult(Instant.now().minusSeconds(100));
+        Issuance savedIssuance = Issuance.builder().issuanceId(UUID.randomUUID()).build();
 
         when(credentialProfileRegistry.getByConfigurationId(CONFIG_ID)).thenReturn(profile);
         when(payloadSchemaValidator.validate(CONFIG_ID, payload)).thenReturn(Mono.empty());
         when(powerAuthorizationService.authorizeIssuance(any(), any(), any(), any(), any())).thenReturn(Mono.just(ISSUANCE_AUTHORIZATION));
+        when(genericCredentialBuilder.buildCredential(profile, payload, null, null)).thenReturn(Mono.just(buildResult));
+        when(genericCredentialBuilder.bindIssuer(eq(profile), anyString(), anyString(), eq(EMAIL)))
+                .thenReturn(Mono.just("enriched-data-set"));
+        when(statusListWorkflow.allocateEntry(eq(StatusPurpose.REVOCATION), any(StatusListFormat.class),
+                anyString(), anyString(), eq(BASE_URL)))
+                .thenReturn(Mono.just(statusListEntry()));
+        when(genericCredentialBuilder.injectCredentialStatus(anyString(), any(), anyString()))
+                .thenReturn("enriched-with-status");
+        when(credentialSignerWorkflow.signCredential(eq(BEARER_TOKEN), eq("enriched-with-status"), eq(CONFIG_ID),
+                anyString(), anyMap(), anyString(), eq(EMAIL)))
+                .thenReturn(Mono.just("signed-jwt"));
+        when(searchIdentifierIndexer.saveWithFingerprints(any(Issuance.class))).thenReturn(Mono.just(savedIssuance));
         when(issuanceMetrics.startTimer()).thenReturn(Timer.start(new SimpleMeterRegistry()));
-        doThrow(new DeliveryModeNotEligibleException(
-                "Delivery mode 'direct' is not eligible for credential type '" + CONFIG_ID + "'"))
-                .when(schemaDeliveryCeiling).validateWithinCeiling(eq(CONFIG_ID), any());
 
         StepVerifier.create(withTenant(workflow.issueCredential("p", request, BEARER_TOKEN, BASE_URL)))
-                .expectError(DeliveryModeNotEligibleException.class)
-                .verify();
+                .assertNext(response -> assertEquals("signed-jwt", response.signedCredential()))
+                .verifyComplete();
 
-        verifyNoInteractions(credentialSignerWorkflow, statusListWorkflow, credentialOfferService);
-        verify(searchIdentifierIndexer, never()).saveWithFingerprints(any());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> cnfCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(credentialSignerWorkflow).signCredential(any(), any(), any(), any(),
+                cnfCaptor.capture(), any(), any());
+        assertTrue(cnfCaptor.getValue().containsKey("jwk"));
+        verify(genericCredentialBuilder).bindHolderDid(eq("enriched-data-set"), argThat(did -> did.startsWith("did:key:z")));
+        verifyNoInteractions(credentialOfferService);
     }
 
     @Test
     void directDeliveryOfCnfRequiredTypeWithConfigButNoHolderKeyShouldFailWith400() {
         JsonNode payload = new ObjectMapper().createObjectNode();
-        IssuanceRequest request = new IssuanceRequest(EXEMPT_CONFIG_ID, payload, "direct", EMAIL, null);
-        CredentialProfile profile = profileExempt();
+        IssuanceRequest request = new IssuanceRequest(MACHINE_CONFIG_ID, payload, "direct", EMAIL, null);
+        CredentialProfile profile = profileMachine();
 
-        when(credentialProfileRegistry.getByConfigurationId(EXEMPT_CONFIG_ID)).thenReturn(profile);
-        when(payloadSchemaValidator.validate(EXEMPT_CONFIG_ID, payload)).thenReturn(Mono.empty());
+        when(credentialProfileRegistry.getByConfigurationId(MACHINE_CONFIG_ID)).thenReturn(profile);
+        when(payloadSchemaValidator.validate(MACHINE_CONFIG_ID, payload)).thenReturn(Mono.empty());
         when(powerAuthorizationService.authorizeIssuance(any(), any(), any(), any(), any())).thenReturn(Mono.just(ISSUANCE_AUTHORIZATION));
-        when(deliveryEligibilityResolver.resolveEligibleModes(EXEMPT_CONFIG_ID))
+        when(deliveryEligibilityResolver.resolveEligibleModes(MACHINE_CONFIG_ID))
                 .thenReturn(Mono.just(DeliveryMode.parse("direct,email")));
         when(issuanceMetrics.startTimer()).thenReturn(Timer.start(new SimpleMeterRegistry()));
 
@@ -1281,19 +1321,26 @@ class IssuanceWorkflowImplTest {
         verify(searchIdentifierIndexer, never()).saveWithFingerprints(any());
     }
 
-    @Test
-    void directDeliveryOfCnfRequiredTypeNotEligibleShouldFailEvenWithValidHolderKey() {
+    /**
+     * EUD-406 EC-04: a machine whose catalogue entry does not allow {@code direct} gets 409
+     * {@code delivery_mode_not_eligible} with or without a {@code holder_key} -- the mode is checked
+     * before the key, so a missing key is not reported as 400.
+     */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void directDeliveryOfMachineTypeNotEligibleShouldFailWith409WithOrWithoutHolderKey(boolean withHolderKey) {
         JsonNode payload = new ObjectMapper().createObjectNode();
-        IssuanceRequest request = new IssuanceRequest(CONFIG_ID, payload, "direct", EMAIL, null, holderKeyJwk());
-        CredentialProfile profile = profileWithCnf();
+        IssuanceRequest request = new IssuanceRequest(MACHINE_CONFIG_ID, payload, "direct", EMAIL, null,
+                withHolderKey ? holderKeyJwk() : null);
+        CredentialProfile profile = profileMachine();
 
-        when(credentialProfileRegistry.getByConfigurationId(CONFIG_ID)).thenReturn(profile);
-        when(payloadSchemaValidator.validate(CONFIG_ID, payload)).thenReturn(Mono.empty());
+        when(credentialProfileRegistry.getByConfigurationId(MACHINE_CONFIG_ID)).thenReturn(profile);
+        when(payloadSchemaValidator.validate(MACHINE_CONFIG_ID, payload)).thenReturn(Mono.empty());
         when(powerAuthorizationService.authorizeIssuance(any(), any(), any(), any(), any())).thenReturn(Mono.just(ISSUANCE_AUTHORIZATION));
         when(issuanceMetrics.startTimer()).thenReturn(Timer.start(new SimpleMeterRegistry()));
         doThrow(new DeliveryModeNotEligibleException(
-                "Delivery mode 'direct' is not eligible for credential type '" + CONFIG_ID + "'"))
-                .when(schemaDeliveryCeiling).validateWithinCeiling(eq(CONFIG_ID), any());
+                "Delivery mode 'direct' is not eligible for credential type '" + MACHINE_CONFIG_ID + "'"))
+                .when(schemaDeliveryCeiling).validateWithinCeiling(eq(MACHINE_CONFIG_ID), any());
 
         StepVerifier.create(withTenant(workflow.issueCredential("p", request, BEARER_TOKEN, BASE_URL)))
                 .expectError(DeliveryModeNotEligibleException.class)
@@ -1306,15 +1353,15 @@ class IssuanceWorkflowImplTest {
     @Test
     void directDeliveryOfCnfRequiredTypeWithHolderKeyShouldSignWithCnfAndPersist() {
         JsonNode payload = new ObjectMapper().createObjectNode();
-        IssuanceRequest request = new IssuanceRequest(EXEMPT_CONFIG_ID, payload, "direct", EMAIL, null, holderKeyJwk());
-        CredentialProfile profile = profileExempt();
+        IssuanceRequest request = new IssuanceRequest(MACHINE_CONFIG_ID, payload, "direct", EMAIL, null, holderKeyJwk());
+        CredentialProfile profile = profileMachine();
         CredentialBuildResult buildResult = buildResult(Instant.now().minusSeconds(100));
         Issuance savedIssuance = Issuance.builder().issuanceId(UUID.randomUUID()).build();
 
-        when(credentialProfileRegistry.getByConfigurationId(EXEMPT_CONFIG_ID)).thenReturn(profile);
-        when(payloadSchemaValidator.validate(EXEMPT_CONFIG_ID, payload)).thenReturn(Mono.empty());
+        when(credentialProfileRegistry.getByConfigurationId(MACHINE_CONFIG_ID)).thenReturn(profile);
+        when(payloadSchemaValidator.validate(MACHINE_CONFIG_ID, payload)).thenReturn(Mono.empty());
         when(powerAuthorizationService.authorizeIssuance(any(), any(), any(), any(), any())).thenReturn(Mono.just(ISSUANCE_AUTHORIZATION));
-        when(deliveryEligibilityResolver.resolveEligibleModes(EXEMPT_CONFIG_ID))
+        when(deliveryEligibilityResolver.resolveEligibleModes(MACHINE_CONFIG_ID))
                 .thenReturn(Mono.just(DeliveryMode.parse("direct,email,ui")));
         when(genericCredentialBuilder.buildCredential(profile, payload, null, null)).thenReturn(Mono.just(buildResult));
         when(genericCredentialBuilder.bindIssuer(eq(profile), anyString(), anyString(), eq(EMAIL)))
@@ -1324,7 +1371,7 @@ class IssuanceWorkflowImplTest {
                 .thenReturn(Mono.just(statusListEntry()));
         when(genericCredentialBuilder.injectCredentialStatus(anyString(), any(), anyString()))
                 .thenReturn("enriched-with-status");
-        when(credentialSignerWorkflow.signCredential(eq(BEARER_TOKEN), eq("enriched-with-status"), eq(EXEMPT_CONFIG_ID),
+        when(credentialSignerWorkflow.signCredential(eq(BEARER_TOKEN), eq("enriched-with-status"), eq(MACHINE_CONFIG_ID),
                 anyString(), anyMap(), anyString(), eq(EMAIL)))
                 .thenReturn(Mono.just("signed-jwt"));
         when(searchIdentifierIndexer.saveWithFingerprints(any(Issuance.class))).thenReturn(Mono.just(savedIssuance));
@@ -1352,55 +1399,6 @@ class IssuanceWorkflowImplTest {
     // moved to HolderDidFallbackAuditorTest once that logic was extracted to the shared
     // HolderDidFallbackAuditor -- it's a public method there, so no reflection is needed any more.
 
-    /**
-     * Code-review W1 (F4 regression, S4). A future profile of the same machine family that
-     * recovers proof_types_supported still matches HolderBindingExemption's prefix, but is no
-     * longer unbound -- it now gets a real key proof through the wallet flow, and holder_key must
-     * go back to being irrelevant for it. Without the {@code !profile.requiresHolderBinding()}
-     * gate, this request would throw InvalidHolderKeyException for lacking a holder_key it no
-     * longer needs, breaking every wallet-mode emission of that profile.
-     */
-    @Test
-    void walletDeliveryOfExemptPrefixButNowBoundProfileShouldNotRequireHolderKey() {
-        JsonNode payload = new ObjectMapper().createObjectNode();
-        UUID issuanceId = UUID.randomUUID();
-        IssuanceRequest request = new IssuanceRequest(EXEMPT_CONFIG_ID, payload, "email", EMAIL, null);
-        CredentialProfile profile = CredentialProfile.builder()
-                .credentialConfigurationId(EXEMPT_CONFIG_ID)
-                .format("jwt_vc_json")
-                .cnfRequired(true)
-                .cryptographicBindingMethodsSupported(Set.of("did:key"))
-                .proofTypesSupported(Map.of("jwt", CredentialProfile.ProofTypeConfig.builder()
-                        .proofSigningAlgValuesSupported(Set.of("ES256"))
-                        .build()))
-                .credentialDefinition(CredentialProfile.CredentialDefinition.builder()
-                        .type(List.of("VerifiableCredential", "LEARCredentialMachine"))
-                        .build())
-                .build();
-        CredentialBuildResult buildResult = buildResult(Instant.now().minusSeconds(100));
-        Issuance savedIssuance = Issuance.builder().issuanceId(issuanceId).credentialOfferRefreshToken("refresh-token-123").build();
-        CredentialOfferResult offerResult = new CredentialOfferResult("openid-credential-offer://offer-uri", null);
-
-        when(credentialProfileRegistry.getByConfigurationId(EXEMPT_CONFIG_ID)).thenReturn(profile);
-        when(payloadSchemaValidator.validate(EXEMPT_CONFIG_ID, payload)).thenReturn(Mono.empty());
-        when(powerAuthorizationService.authorizeIssuance(any(), any(), any(), any(), any())).thenReturn(Mono.just(ISSUANCE_AUTHORIZATION));
-        when(genericCredentialBuilder.buildCredential(profile, payload, null, null)).thenReturn(Mono.just(buildResult));
-        when(searchIdentifierIndexer.saveWithFingerprints(any(Issuance.class))).thenReturn(Mono.just(savedIssuance));
-        when(credentialOfferService.createAndDeliverCredentialOffer(
-                issuanceId.toString(), EXEMPT_CONFIG_ID, "authorization_code",
-                EMAIL, "email", "refresh-token-123", BASE_URL))
-                .thenReturn(Mono.just(offerResult));
-        when(issuanceMetrics.startTimer()).thenReturn(Timer.start(new SimpleMeterRegistry()));
-
-        StepVerifier.create(withTenant(workflow.issueCredential("p", request, BEARER_TOKEN, BASE_URL)))
-                .assertNext(response -> assertNotNull(response.credentialOfferUri()))
-                .verifyComplete();
-
-        ArgumentCaptor<Issuance> issuanceCaptor = ArgumentCaptor.forClass(Issuance.class);
-        verify(searchIdentifierIndexer).saveWithFingerprints(issuanceCaptor.capture());
-        assertNull(issuanceCaptor.getValue().getHolderCnf(), "no cnf should be built from a holder_key this profile no longer needs");
-    }
-
     @Test
     void directDeliveryOfCnfRequiredTypeWithAmbiguousHolderKeyShouldFailWith400() {
         ObjectMapper mapper = new ObjectMapper();
@@ -1409,13 +1407,13 @@ class IssuanceWorkflowImplTest {
                 .put("kid", "did:key:z6Mk#key-1");
         ((com.fasterxml.jackson.databind.node.ObjectNode) ambiguous)
                 .set("jwk", mapper.createObjectNode().put("kty", "EC"));
-        IssuanceRequest request = new IssuanceRequest(EXEMPT_CONFIG_ID, payload, "direct", EMAIL, null, ambiguous);
-        CredentialProfile profile = profileExempt();
+        IssuanceRequest request = new IssuanceRequest(MACHINE_CONFIG_ID, payload, "direct", EMAIL, null, ambiguous);
+        CredentialProfile profile = profileMachine();
 
-        when(credentialProfileRegistry.getByConfigurationId(EXEMPT_CONFIG_ID)).thenReturn(profile);
-        when(payloadSchemaValidator.validate(EXEMPT_CONFIG_ID, payload)).thenReturn(Mono.empty());
+        when(credentialProfileRegistry.getByConfigurationId(MACHINE_CONFIG_ID)).thenReturn(profile);
+        when(payloadSchemaValidator.validate(MACHINE_CONFIG_ID, payload)).thenReturn(Mono.empty());
         when(powerAuthorizationService.authorizeIssuance(any(), any(), any(), any(), any())).thenReturn(Mono.just(ISSUANCE_AUTHORIZATION));
-        when(deliveryEligibilityResolver.resolveEligibleModes(EXEMPT_CONFIG_ID))
+        when(deliveryEligibilityResolver.resolveEligibleModes(MACHINE_CONFIG_ID))
                 .thenReturn(Mono.just(DeliveryMode.parse("direct,email,ui")));
         when(issuanceMetrics.startTimer()).thenReturn(Timer.start(new SimpleMeterRegistry()));
 
@@ -1437,13 +1435,13 @@ class IssuanceWorkflowImplTest {
     void directDeliveryOfCnfRequiredTypeWithKidHolderKeyShouldFailWith400() {
         JsonNode payload = new ObjectMapper().createObjectNode();
         JsonNode kidOnly = new ObjectMapper().createObjectNode().put("kid", "did:key:z6Mk#key-1");
-        IssuanceRequest request = new IssuanceRequest(EXEMPT_CONFIG_ID, payload, "direct", EMAIL, null, kidOnly);
-        CredentialProfile profile = profileExempt();
+        IssuanceRequest request = new IssuanceRequest(MACHINE_CONFIG_ID, payload, "direct", EMAIL, null, kidOnly);
+        CredentialProfile profile = profileMachine();
 
-        when(credentialProfileRegistry.getByConfigurationId(EXEMPT_CONFIG_ID)).thenReturn(profile);
-        when(payloadSchemaValidator.validate(EXEMPT_CONFIG_ID, payload)).thenReturn(Mono.empty());
+        when(credentialProfileRegistry.getByConfigurationId(MACHINE_CONFIG_ID)).thenReturn(profile);
+        when(payloadSchemaValidator.validate(MACHINE_CONFIG_ID, payload)).thenReturn(Mono.empty());
         when(powerAuthorizationService.authorizeIssuance(any(), any(), any(), any(), any())).thenReturn(Mono.just(ISSUANCE_AUTHORIZATION));
-        when(deliveryEligibilityResolver.resolveEligibleModes(EXEMPT_CONFIG_ID))
+        when(deliveryEligibilityResolver.resolveEligibleModes(MACHINE_CONFIG_ID))
                 .thenReturn(Mono.just(DeliveryMode.parse("direct,email,ui")));
         when(issuanceMetrics.startTimer()).thenReturn(Timer.start(new SimpleMeterRegistry()));
 
@@ -1460,13 +1458,13 @@ class IssuanceWorkflowImplTest {
         JsonNode payload = new ObjectMapper().createObjectNode();
         JsonNode x5cOnly = new ObjectMapper().createObjectNode()
                 .set("x5c", new ObjectMapper().createArrayNode().add("MIIBcert"));
-        IssuanceRequest request = new IssuanceRequest(EXEMPT_CONFIG_ID, payload, "direct", EMAIL, null, x5cOnly);
-        CredentialProfile profile = profileExempt();
+        IssuanceRequest request = new IssuanceRequest(MACHINE_CONFIG_ID, payload, "direct", EMAIL, null, x5cOnly);
+        CredentialProfile profile = profileMachine();
 
-        when(credentialProfileRegistry.getByConfigurationId(EXEMPT_CONFIG_ID)).thenReturn(profile);
-        when(payloadSchemaValidator.validate(EXEMPT_CONFIG_ID, payload)).thenReturn(Mono.empty());
+        when(credentialProfileRegistry.getByConfigurationId(MACHINE_CONFIG_ID)).thenReturn(profile);
+        when(payloadSchemaValidator.validate(MACHINE_CONFIG_ID, payload)).thenReturn(Mono.empty());
         when(powerAuthorizationService.authorizeIssuance(any(), any(), any(), any(), any())).thenReturn(Mono.just(ISSUANCE_AUTHORIZATION));
-        when(deliveryEligibilityResolver.resolveEligibleModes(EXEMPT_CONFIG_ID))
+        when(deliveryEligibilityResolver.resolveEligibleModes(MACHINE_CONFIG_ID))
                 .thenReturn(Mono.just(DeliveryMode.parse("direct,email,ui")));
         when(issuanceMetrics.startTimer()).thenReturn(Timer.start(new SimpleMeterRegistry()));
 
@@ -1510,12 +1508,13 @@ class IssuanceWorkflowImplTest {
         verify(credentialSignerWorkflow).signCredential(any(), any(), any(), any(), isNull(), any(), any());
     }
 
+    /** EUD-406 AC-09: an employee offered by email needs no holder key; the wallet's proof binds it. */
     @Test
-    void walletOnlyDeliveryOfCnfRequiredTypeShouldNotRequireHolderKey() {
+    void walletOnlyDeliveryOfBoundEmployeeTypeShouldOfferItWithoutHolderKey() {
         JsonNode payload = new ObjectMapper().createObjectNode();
         UUID issuanceId = UUID.randomUUID();
         IssuanceRequest request = new IssuanceRequest(CONFIG_ID, payload, "email", EMAIL, null);
-        CredentialProfile profile = profileWithCnf();
+        CredentialProfile profile = profileBound();
         Issuance savedIssuance = Issuance.builder().issuanceId(issuanceId)
                 .credentialOfferRefreshToken("refresh-token-123").build();
         CredentialOfferResult offerResult = new CredentialOfferResult("openid-credential-offer://offer-uri", null);
@@ -1542,13 +1541,13 @@ class IssuanceWorkflowImplTest {
     @Test
     void directDeliveryOfCnfRequiredTypeShouldFailClosedWhenSignerFails() {
         JsonNode payload = new ObjectMapper().createObjectNode();
-        IssuanceRequest request = new IssuanceRequest(EXEMPT_CONFIG_ID, payload, "direct", EMAIL, null, holderKeyJwk());
-        CredentialProfile profile = profileExempt();
+        IssuanceRequest request = new IssuanceRequest(MACHINE_CONFIG_ID, payload, "direct", EMAIL, null, holderKeyJwk());
+        CredentialProfile profile = profileMachine();
 
-        when(credentialProfileRegistry.getByConfigurationId(EXEMPT_CONFIG_ID)).thenReturn(profile);
-        when(payloadSchemaValidator.validate(EXEMPT_CONFIG_ID, payload)).thenReturn(Mono.empty());
+        when(credentialProfileRegistry.getByConfigurationId(MACHINE_CONFIG_ID)).thenReturn(profile);
+        when(payloadSchemaValidator.validate(MACHINE_CONFIG_ID, payload)).thenReturn(Mono.empty());
         when(powerAuthorizationService.authorizeIssuance(any(), any(), any(), any(), any())).thenReturn(Mono.just(ISSUANCE_AUTHORIZATION));
-        when(deliveryEligibilityResolver.resolveEligibleModes(EXEMPT_CONFIG_ID))
+        when(deliveryEligibilityResolver.resolveEligibleModes(MACHINE_CONFIG_ID))
                 .thenReturn(Mono.just(DeliveryMode.parse("direct,email,ui")));
         when(genericCredentialBuilder.buildCredential(profile, payload, null, null))
                 .thenReturn(Mono.just(buildResult(Instant.now().minusSeconds(100))));
@@ -1574,13 +1573,13 @@ class IssuanceWorkflowImplTest {
     @Test
     void directDeliveryOfCnfRequiredTypeShouldFailClosedWhenPersistenceFails() {
         JsonNode payload = new ObjectMapper().createObjectNode();
-        IssuanceRequest request = new IssuanceRequest(EXEMPT_CONFIG_ID, payload, "direct", EMAIL, null, holderKeyJwk());
-        CredentialProfile profile = profileExempt();
+        IssuanceRequest request = new IssuanceRequest(MACHINE_CONFIG_ID, payload, "direct", EMAIL, null, holderKeyJwk());
+        CredentialProfile profile = profileMachine();
 
-        when(credentialProfileRegistry.getByConfigurationId(EXEMPT_CONFIG_ID)).thenReturn(profile);
-        when(payloadSchemaValidator.validate(EXEMPT_CONFIG_ID, payload)).thenReturn(Mono.empty());
+        when(credentialProfileRegistry.getByConfigurationId(MACHINE_CONFIG_ID)).thenReturn(profile);
+        when(payloadSchemaValidator.validate(MACHINE_CONFIG_ID, payload)).thenReturn(Mono.empty());
         when(powerAuthorizationService.authorizeIssuance(any(), any(), any(), any(), any())).thenReturn(Mono.just(ISSUANCE_AUTHORIZATION));
-        when(deliveryEligibilityResolver.resolveEligibleModes(EXEMPT_CONFIG_ID))
+        when(deliveryEligibilityResolver.resolveEligibleModes(MACHINE_CONFIG_ID))
                 .thenReturn(Mono.just(DeliveryMode.parse("direct,email,ui")));
         when(genericCredentialBuilder.buildCredential(profile, payload, null, null))
                 .thenReturn(Mono.just(buildResult(Instant.now().minusSeconds(100))));
@@ -1604,10 +1603,10 @@ class IssuanceWorkflowImplTest {
     }
 
     @Test
-    void directDeliveryOfCnfRequiredTypeShouldFailClosedWhenEligibilityReadFails() {
+    void directDeliveryOfBoundTypeShouldFailClosedWhenEligibilityReadFails() {
         JsonNode payload = new ObjectMapper().createObjectNode();
         IssuanceRequest request = new IssuanceRequest(CONFIG_ID, payload, "direct", EMAIL, null, holderKeyJwk());
-        CredentialProfile profile = profileWithCnf();
+        CredentialProfile profile = profileBound();
 
         when(credentialProfileRegistry.getByConfigurationId(CONFIG_ID)).thenReturn(profile);
         when(payloadSchemaValidator.validate(CONFIG_ID, payload)).thenReturn(Mono.empty());
@@ -2793,125 +2792,138 @@ class IssuanceWorkflowImplTest {
                 .build();
     }
 
-    private CredentialProfile profileWithCnf() {
+
+    /**
+     * EUD-406 AC-03 and EC-02 (EUD-254 step 12). With email or ui the attestation is bound to the key the
+     * wallet proves when it redeems the offer, so a request holder key is refused whatever the type --
+     * bound, unbound or the machine one -- with a 400 naming the mode, before anything is created.
+     */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "email, BOUND", "ui, BOUND", "email, UNBOUND", "ui, UNBOUND", "email, MACHINE", "ui, MACHINE"})
+    void walletDeliveryWithHolderKeyShouldFailWith400AndCreateNothing(String mode, String type) {
+        CredentialProfile profile = switch (type) {
+            case "BOUND" -> profileBound();
+            case "UNBOUND" -> profileWithoutCnf();
+            default -> profileMachine();
+        };
+        String configId = profile.credentialConfigurationId();
+        JsonNode payload = new ObjectMapper().createObjectNode();
+        IssuanceRequest request = new IssuanceRequest(configId, payload, mode, EMAIL, null, holderKeyJwk());
+
+        when(credentialProfileRegistry.getByConfigurationId(configId)).thenReturn(profile);
+        when(payloadSchemaValidator.validate(configId, payload)).thenReturn(Mono.empty());
+        when(powerAuthorizationService.authorizeIssuance(any(), any(), any(), any(), any())).thenReturn(Mono.just(ISSUANCE_AUTHORIZATION));
+        when(issuanceMetrics.startTimer()).thenReturn(Timer.start(new SimpleMeterRegistry()));
+
+        StepVerifier.create(withTenant(workflow.issueCredential("p", request, BEARER_TOKEN, BASE_URL)))
+                .expectErrorMatches(e -> e instanceof InvalidHolderKeyException
+                        && e.getMessage().contains(mode + " delivery mode"))
+                .verify();
+
+        AuditEntry refused = auditTrail.stagedInNewTransaction().getFirst();
+        assertEquals(AuditResult.DENIED, refused.result());
+        assertEquals("InvalidRequestData", refused.reason());
+        verifyNoInteractions(issuanceService, searchIdentifierIndexer, credentialOfferService,
+                credentialSignerWorkflow, statusListWorkflow);
+    }
+
+    /**
+     * EUD-406 AC-02 (EUD-254 AD-8, AD-9): the machine type is offered by email without a holder key; the
+     * key the wallet proves binds it when the offer is redeemed, so nothing is signed here.
+     */
+    @Test
+    void walletOnlyDeliveryOfMachineTypeWithoutHolderKeyShouldOfferItWithoutSigning() {
+        JsonNode payload = new ObjectMapper().createObjectNode();
+        IssuanceRequest request = new IssuanceRequest(MACHINE_CONFIG_ID, payload, "email", EMAIL, null);
+        CredentialProfile profile = profileMachine();
+        UUID issuanceId = UUID.randomUUID();
+        Issuance savedIssuance = Issuance.builder()
+                .issuanceId(issuanceId).credentialOfferRefreshToken("refresh-token-123").build();
+        CredentialOfferResult offerResult = new CredentialOfferResult("openid-credential-offer://offer-uri", null);
+
+        when(credentialProfileRegistry.getByConfigurationId(MACHINE_CONFIG_ID)).thenReturn(profile);
+        when(payloadSchemaValidator.validate(MACHINE_CONFIG_ID, payload)).thenReturn(Mono.empty());
+        when(powerAuthorizationService.authorizeIssuance(any(), any(), any(), any(), any())).thenReturn(Mono.just(ISSUANCE_AUTHORIZATION));
+        when(genericCredentialBuilder.buildCredential(profile, payload, null, null))
+                .thenReturn(Mono.just(buildResult(Instant.now().minusSeconds(100))));
+        when(searchIdentifierIndexer.saveWithFingerprints(any(Issuance.class))).thenReturn(Mono.just(savedIssuance));
+        when(credentialOfferService.createAndDeliverCredentialOffer(
+                eq(issuanceId.toString()), eq(MACHINE_CONFIG_ID), anyString(),
+                eq(EMAIL), eq("email"), anyString(), eq(BASE_URL)))
+                .thenReturn(Mono.just(offerResult));
+        when(issuanceMetrics.startTimer()).thenReturn(Timer.start(new SimpleMeterRegistry()));
+
+        StepVerifier.create(withTenant(workflow.issueCredential("p", request, BEARER_TOKEN, BASE_URL)))
+                .assertNext(response -> assertNotNull(response.credentialOfferUri()))
+                .verifyComplete();
+
+        verify(searchIdentifierIndexer).saveWithFingerprints(any(Issuance.class));
+        verifyNoInteractions(credentialSignerWorkflow);
+    }
+
+    /**
+     * EUD-406 AC-03 edge (EUD-254 step 12): a JSON {@code "holder_key": null} with email or ui counts as no
+     * holder key, so the machine type is offered as without the member, not refused with 400.
+     */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"email", "ui"})
+    void walletDeliveryWithJsonNullHolderKeyShouldOfferItAsWithoutOne(String mode) {
+        JsonNode payload = new ObjectMapper().createObjectNode();
+        IssuanceRequest request = new IssuanceRequest(MACHINE_CONFIG_ID, payload, mode, EMAIL, null,
+                com.fasterxml.jackson.databind.node.NullNode.getInstance());
+        CredentialProfile profile = profileMachine();
+        UUID issuanceId = UUID.randomUUID();
+        Issuance savedIssuance = Issuance.builder()
+                .issuanceId(issuanceId).credentialOfferRefreshToken("refresh-token-123").build();
+        CredentialOfferResult offerResult = new CredentialOfferResult("openid-credential-offer://offer-uri", null);
+
+        when(credentialProfileRegistry.getByConfigurationId(MACHINE_CONFIG_ID)).thenReturn(profile);
+        when(payloadSchemaValidator.validate(MACHINE_CONFIG_ID, payload)).thenReturn(Mono.empty());
+        when(powerAuthorizationService.authorizeIssuance(any(), any(), any(), any(), any())).thenReturn(Mono.just(ISSUANCE_AUTHORIZATION));
+        when(genericCredentialBuilder.buildCredential(profile, payload, null, null))
+                .thenReturn(Mono.just(buildResult(Instant.now().minusSeconds(100))));
+        when(searchIdentifierIndexer.saveWithFingerprints(any(Issuance.class))).thenReturn(Mono.just(savedIssuance));
+        when(credentialOfferService.createAndDeliverCredentialOffer(
+                eq(issuanceId.toString()), eq(MACHINE_CONFIG_ID), anyString(),
+                eq(EMAIL), eq(mode), anyString(), eq(BASE_URL)))
+                .thenReturn(Mono.just(offerResult));
+        when(issuanceMetrics.startTimer()).thenReturn(Timer.start(new SimpleMeterRegistry()));
+
+        StepVerifier.create(withTenant(workflow.issueCredential("p", request, BEARER_TOKEN, BASE_URL)))
+                .assertNext(response -> assertNotNull(response.credentialOfferUri()))
+                .verifyComplete();
+
+        verify(searchIdentifierIndexer).saveWithFingerprints(any(Issuance.class));
+        verifyNoInteractions(credentialSignerWorkflow);
+    }
+
+    /** A type that declares holder binding the OID4VCI way: proof types and binding methods together. */
+    private CredentialProfile profileBound() {
         return CredentialProfile.builder()
                 .credentialConfigurationId(CONFIG_ID)
                 .format("jwt_vc_json")
                 .cnfRequired(true)
+                .cryptographicBindingMethodsSupported(Set.of("did:key"))
+                .proofTypesSupported(Map.of("jwt", CredentialProfile.ProofTypeConfig.builder()
+                        .proofSigningAlgValuesSupported(Set.of("ES256"))
+                        .build()))
                 .credentialDefinition(CredentialProfile.CredentialDefinition.builder()
                         .type(List.of("VerifiableCredential", "LEARCredentialEmployee"))
                         .build())
                 .build();
     }
 
-
-    /**
-     * AC-12 / AD-8. The exception is not gated on the direct mode: with {@code proof_types_supported}
-     * gone, no key proof arrives through the wallet flow either, so the request holder_key is the only
-     * source of cnf there is -- for every delivery mode alike.
-     *
-     * <p>The wallet legs sign in a later request, at the Credential Endpoint, so the assertion is that
-     * the cnf is persisted on the issuance row: consuming the holder key here and dropping it would
-     * leave that request with no cnf to write and fail the signing step instead.
-     */
-    @Test
-    void walletOnlyDeliveryOfExemptTypeShouldStillBuildCnfFromTheRequestHolderKey() {
-        JsonNode payload = new ObjectMapper().createObjectNode();
-        IssuanceRequest request = new IssuanceRequest(EXEMPT_CONFIG_ID, payload, "email", EMAIL, null, holderKeyJwk());
-        CredentialProfile profile = profileExempt();
-        UUID issuanceId = UUID.randomUUID();
-        CredentialBuildResult buildResult = buildResult(Instant.now().minusSeconds(100));
-        Issuance savedIssuance = Issuance.builder()
-                .issuanceId(issuanceId).credentialOfferRefreshToken("refresh-token-123").build();
-        CredentialOfferResult offerResult = new CredentialOfferResult("openid-credential-offer://offer-uri", null);
-
-        when(credentialProfileRegistry.getByConfigurationId(EXEMPT_CONFIG_ID)).thenReturn(profile);
-        when(payloadSchemaValidator.validate(EXEMPT_CONFIG_ID, payload)).thenReturn(Mono.empty());
-        when(powerAuthorizationService.authorizeIssuance(any(), any(), any(), any(), any())).thenReturn(Mono.just(ISSUANCE_AUTHORIZATION));
-        when(genericCredentialBuilder.buildCredential(profile, payload, null, null)).thenReturn(Mono.just(buildResult));
-        when(searchIdentifierIndexer.saveWithFingerprints(any(Issuance.class))).thenReturn(Mono.just(savedIssuance));
-        when(credentialOfferService.createAndDeliverCredentialOffer(
-                eq(issuanceId.toString()), eq(EXEMPT_CONFIG_ID), anyString(),
-                eq(EMAIL), eq("email"), anyString(), eq(BASE_URL)))
-                .thenReturn(Mono.just(offerResult));
-        when(issuanceMetrics.startTimer()).thenReturn(Timer.start(new SimpleMeterRegistry()));
-
-        StepVerifier.create(withTenant(workflow.issueCredential("p", request, BEARER_TOKEN, BASE_URL)))
-                .expectNextCount(1)
-                .verifyComplete();
-
-        ArgumentCaptor<Issuance> issuanceCaptor = ArgumentCaptor.forClass(Issuance.class);
-        verify(searchIdentifierIndexer).saveWithFingerprints(issuanceCaptor.capture());
-        String persistedCnf = issuanceCaptor.getValue().getHolderCnf();
-        assertNotNull(persistedCnf, "holder cnf must survive to the Credential Endpoint");
-        assertTrue(persistedCnf.contains("jwk"));
-        assertTrue(persistedCnf.contains("P-256"));
-    }
-
-    /**
-     * AC-10. A bound type derives its cnf from the key proof at the Credential Endpoint, so nothing
-     * about the request holder key may be persisted for it -- a stored cnf would be read back as a
-     * binding the holder never proved.
-     */
-    @Test
-    void walletDeliveryOfNonExemptTypeShouldNotPersistAnyHolderCnf() {
-        JsonNode payload = new ObjectMapper().createObjectNode();
-        IssuanceRequest request = new IssuanceRequest(CONFIG_ID, payload, "email", EMAIL, null, holderKeyJwk());
-        CredentialProfile profile = profileWithCnf();
-        UUID issuanceId = UUID.randomUUID();
-        CredentialBuildResult buildResult = buildResult(Instant.now().minusSeconds(100));
-        Issuance savedIssuance = Issuance.builder()
-                .issuanceId(issuanceId).credentialOfferRefreshToken("refresh-token-123").build();
-        CredentialOfferResult offerResult = new CredentialOfferResult("openid-credential-offer://offer-uri", null);
-
-        when(credentialProfileRegistry.getByConfigurationId(CONFIG_ID)).thenReturn(profile);
-        when(payloadSchemaValidator.validate(CONFIG_ID, payload)).thenReturn(Mono.empty());
-        when(powerAuthorizationService.authorizeIssuance(any(), any(), any(), any(), any())).thenReturn(Mono.just(ISSUANCE_AUTHORIZATION));
-        when(genericCredentialBuilder.buildCredential(profile, payload, null, null)).thenReturn(Mono.just(buildResult));
-        when(searchIdentifierIndexer.saveWithFingerprints(any(Issuance.class))).thenReturn(Mono.just(savedIssuance));
-        when(credentialOfferService.createAndDeliverCredentialOffer(
-                eq(issuanceId.toString()), eq(CONFIG_ID), anyString(),
-                eq(EMAIL), eq("email"), anyString(), eq(BASE_URL)))
-                .thenReturn(Mono.just(offerResult));
-        when(issuanceMetrics.startTimer()).thenReturn(Timer.start(new SimpleMeterRegistry()));
-
-        StepVerifier.create(withTenant(workflow.issueCredential("p", request, BEARER_TOKEN, BASE_URL)))
-                .expectNextCount(1)
-                .verifyComplete();
-
-        ArgumentCaptor<Issuance> issuanceCaptor = ArgumentCaptor.forClass(Issuance.class);
-        verify(searchIdentifierIndexer).saveWithFingerprints(issuanceCaptor.capture());
-        assertNull(issuanceCaptor.getValue().getHolderCnf());
-    }
-
-    /**
-     * AC-13. For the exempted types the holder key is mandatory in every mode: a missing one is a bad
-     * request, never an issuance that silently drops the cnf.
-     */
-    @Test
-    void walletOnlyDeliveryOfExemptTypeWithoutHolderKeyShouldFailWith400() {
-        JsonNode payload = new ObjectMapper().createObjectNode();
-        IssuanceRequest request = new IssuanceRequest(EXEMPT_CONFIG_ID, payload, "email", EMAIL, null);
-        CredentialProfile profile = profileExempt();
-
-        when(credentialProfileRegistry.getByConfigurationId(EXEMPT_CONFIG_ID)).thenReturn(profile);
-        when(payloadSchemaValidator.validate(EXEMPT_CONFIG_ID, payload)).thenReturn(Mono.empty());
-        when(powerAuthorizationService.authorizeIssuance(any(), any(), any(), any(), any())).thenReturn(Mono.just(ISSUANCE_AUTHORIZATION));
-        when(issuanceMetrics.startTimer()).thenReturn(Timer.start(new SimpleMeterRegistry()));
-
-        StepVerifier.create(withTenant(workflow.issueCredential("p", request, BEARER_TOKEN, BASE_URL)))
-                .expectError(InvalidHolderKeyException.class)
-                .verify();
-
-        verifyNoInteractions(credentialSignerWorkflow, statusListWorkflow, credentialOfferService);
-        verify(searchIdentifierIndexer, never()).saveWithFingerprints(any());
-    }
-
-    private CredentialProfile profileExempt() {
+    /** The machine type as its profile declares it since EUD-406: bound to its holder. */
+    private CredentialProfile profileMachine() {
         return CredentialProfile.builder()
-                .credentialConfigurationId(EXEMPT_CONFIG_ID)
+                .credentialConfigurationId(MACHINE_CONFIG_ID)
                 .format("jwt_vc_json")
                 .cnfRequired(true)
+                .cryptographicBindingMethodsSupported(Set.of("did:key"))
+                .proofTypesSupported(Map.of("jwt", CredentialProfile.ProofTypeConfig.builder()
+                        .proofSigningAlgValuesSupported(Set.of("ES256"))
+                        .build()))
                 .credentialDefinition(CredentialProfile.CredentialDefinition.builder()
                         .type(List.of("VerifiableCredential", "LEARCredentialMachine"))
                         .build())

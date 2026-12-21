@@ -90,6 +90,43 @@ class IssuanceListIT extends PostgresIntegrationBase {
         assertThat(page).containsEntry("next_cursor", null);
     }
 
+    /** ISSUER-LIST-03: with all_versions, the processes of the other versions of the entry are kept too. */
+    @Test
+    void allVersions_keepsEveryVersionOfTheTypeAndFormat_andNoOther() {
+        String organization = uniqueOrganization();
+        Issuance current = seed(organization, T.plusSeconds(9), CredentialStatusEnum.VALID, "learcredential.employee.w3c.4");
+        Issuance earlier = seed(organization, T.plusSeconds(8), CredentialStatusEnum.VALID, "learcredential.employee.w3c.3");
+        Issuance twoDigits = seed(organization, T.plusSeconds(7), CredentialStatusEnum.VALID, "learcredential.employee.w3c.10");
+        seed(organization, T.plusSeconds(6), CredentialStatusEnum.VALID, "learcredential.employee.sd.1");
+        seed(organization, T.plusSeconds(5), CredentialStatusEnum.VALID, "learcredential.machine.w3c.3");
+        seed(organization, T.plusSeconds(4), CredentialStatusEnum.VALID, "learcredentialXemployee.w3c.4");
+        seed(organization, T.plusSeconds(3), CredentialStatusEnum.VALID, "learcredential.employee.w3c.4.extra");
+        Issuance unversioned = seed(organization, T.plusSeconds(2), CredentialStatusEnum.VALID, "LEAR_CREDENTIAL_EMPLOYEE");
+
+        Map<String, String> exact = Map.of("credential_configuration_id", "learcredential.employee.w3c.4");
+        assertThat(ids(page(organization, null, exact))).containsExactly(id(current));
+        assertThat(ids(page(organization, null, Map.of(
+                "credential_configuration_id", "learcredential.employee.w3c.4", "all_versions", "false"))))
+                .containsExactly(id(current));
+
+        Map<String, String> filter = Map.of(
+                "credential_configuration_id", "learcredential.employee.w3c.4", "all_versions", "true");
+        assertThat(ids(page(organization, null, filter)))
+                .containsExactly(id(current), id(earlier), id(twoDigits));
+        assertThat(ids(page(organization, null, Map.of(
+                "credential_configuration_id", "LEAR_CREDENTIAL_EMPLOYEE", "all_versions", "true"))))
+                .containsExactly(id(unversioned));
+
+        Map<String, Object> first = page(organization, null, Map.of(
+                "credential_configuration_id", "learcredential.employee.w3c.4", "all_versions", "true", "limit", "2"));
+        assertThat(ids(first)).containsExactly(id(current), id(earlier));
+        assertThat(ids(page(organization, (String) first.get("next_cursor"), filter))).containsExactly(id(twoDigits));
+        // A cursor of all the versions is not one of the exact entry.
+        assertThat(fields(problem(organization, Map.of("credential_configuration_id", "learcredential.employee.w3c.4",
+                "cursor", (String) first.get("next_cursor"))))).containsExactly("cursor");
+        assertThat(fields(problem(organization, Map.of("all_versions", "true")))).containsExactly("all_versions");
+    }
+
     /**
      * EC-04: a process already returned that changes state in the middle of a walk goes up to the top of the listing
      * and does not come out again in that walk, which goes on where it was.

@@ -163,10 +163,13 @@ class GenericCredentialBuilderSdJwtTest {
 
     // --- bindHolderDid ---
 
+    // EUD-406 EC-03: a mandatee.id the request carried is replaced by the holder's did:key, never kept.
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
             "{\"credentialSubject\":{\"mandate\":{\"mandatee\":{\"firstName\":\"Ada\"}}}} | /credentialSubject/mandate/mandatee/id",
-            "{\"mandate\":{\"mandatee\":{\"firstName\":\"Ada\"}}} | /mandate/mandatee/id"
+            "{\"mandate\":{\"mandatee\":{\"firstName\":\"Ada\"}}} | /mandate/mandatee/id",
+            "{\"credentialSubject\":{\"mandate\":{\"mandatee\":{\"id\":\"did:key:zFromTheRequest\",\"domain\":\"m.example\"}}}} | /credentialSubject/mandate/mandatee/id",
+            "{\"mandate\":{\"mandatee\":{\"id\":\"did:key:zFromTheRequest\",\"domain\":\"m.example\"}}} | /mandate/mandatee/id"
     })
     void bindHolderDid_withMandatee_setsId(String json, String idPointer) {
         JsonNode result = read(builder.bindHolderDid(json, HOLDER_DID));

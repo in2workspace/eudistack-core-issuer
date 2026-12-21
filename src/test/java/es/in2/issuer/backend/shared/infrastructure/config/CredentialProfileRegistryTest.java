@@ -573,7 +573,7 @@ class CredentialProfileRegistryTest {
         };
     }
 
-    // --- EUD-168: fail-fast on incoherent profiles (AC-08) and the AD-8 exemption (AC-14) ---
+    // --- EUD-168: fail-fast on incoherent profiles (AC-08); EUD-406: no exempt types (ES-03) ---
 
     private static String profileJson(String configId, String bindingFields, boolean cnfRequired) {
         return """
@@ -611,7 +611,7 @@ class CredentialProfileRegistryTest {
     }
 
     @Test
-    void startupShouldFailWhenNonExemptProfileDeclaresCnfRequiredWithoutProofTypes() {
+    void startupShouldFailWhenProfileDeclaresCnfRequiredWithoutProofTypes() {
         String json = profileJson("some.profile.2", "", true);
 
         assertThatThrownBy(() -> load("incoherent-cnf.json", json))
@@ -620,15 +620,17 @@ class CredentialProfileRegistryTest {
                 .hasMessageContaining("cnf_required");
     }
 
+    /** EUD-406 ES-03: the old machine profiles, cnf_required without proof types, stop the issuer. */
     @Test
-    void startupShouldSucceedForTheAd8ExemptMachineProfiles() throws java.io.IOException {
+    void startupShouldFailForAMachineProfileWithoutItsBinding() {
         for (String configId : new String[]{"learcredential.machine.sd.1", "learcredential.machine.w3c.3"}) {
-            CredentialProfileRegistry registry = load(configId + ".json", profileJson(configId, "", true));
-            CredentialProfile profile = registry.getByConfigurationId(configId);
-            assertThat(profile).isNotNull();
-            assertThat(profile.cnfRequired()).isTrue();
-            // Unbound by ADR-110 despite carrying cnf_required: that is what keeps direct delivery open.
-            assertThat(profile.requiresHolderBinding()).isFalse();
+            String json = profileJson(configId, "", true);
+
+            assertThatThrownBy(() -> load(configId + ".json", json))
+                    .as("old machine profile %s", configId)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining(configId)
+                    .hasMessageContaining("cnf_required");
         }
     }
 
@@ -679,6 +681,13 @@ class CredentialProfileRegistryTest {
             assertThat(registry.getByConfigurationId(configId))
                     .as("current profile '%s' should have loaded", configId)
                     .isNotNull();
+        }
+        // EUD-406 AC-06 and EC-05: every machine type, current or legacy, is bound to its holder.
+        for (String configId : Set.of("learcredential.machine.sd.1", "learcredential.machine.w3c.3",
+                "learcredential.machine.w3c.1", "learcredential.machine.w3c.2")) {
+            assertThat(registry.getByConfigurationId(configId).requiresHolderBinding())
+                    .as("machine profile '%s' should declare holder binding", configId)
+                    .isTrue();
         }
         for (String configId : legacyConfigIds) {
             assertThat(registry.getByConfigurationId(configId))

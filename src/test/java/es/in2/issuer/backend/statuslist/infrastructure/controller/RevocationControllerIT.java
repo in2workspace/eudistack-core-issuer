@@ -341,9 +341,11 @@ class RevocationControllerIT {
         verify(emailService).sendCredentialStatusChangeNotification(eq(HOLDER_EMAIL), anyString(), eq(CREDENTIAL_CONFIG_ID), eq("REVOKED"));
         assertThat(auditMessages()).anySatisfy(message -> assertThat(message)
                 .contains("event=credential.revoked", "userId=did:key:requester", "organizationId=" + ORG,
-                        "requesterOrganizationId=" + ORG, REASON)
+                        "requesterOrganizationId=" + ORG, "reasonProvided=true", "reasonLength=" + REASON.length())
                 // The holder goes to the encrypted audit store with EUD-244, not to these logs (AC-13).
                 .doesNotContain(bearer, "mandatee", "holderName", "Ana Holder", HOLDER_EMAIL, "E-77"));
+        // SEC-23: the free-text reason may carry personal data, so no line of the AUDIT log carries it.
+        assertThat(auditMessages()).noneMatch(message -> message.contains(REASON));
     }
 
     // ---------------------------------------------------------------- AC-03
@@ -536,7 +538,8 @@ class RevocationControllerIT {
         org.mockito.ArgumentCaptor<java.util.Map<String, Object>> details = org.mockito.ArgumentCaptor.captor();
         verify(auditService).auditFailure(org.mockito.ArgumentMatchers.eq("credential.revoke.failed"),
                 org.mockito.ArgumentMatchers.eq("anonymous"), org.mockito.ArgumentMatchers.anyString(), details.capture());
-        assertThat(details.getValue()).containsKeys("resourceId", "reason", "declaredClientAddress");
+        assertThat(details.getValue()).containsKeys("resourceId", "reasonProvided", "reasonLength", "declaredClientAddress")
+                .doesNotContainKey("reason");
     }
 
     // ---------------------------------------------------------------- AC-08

@@ -57,10 +57,9 @@ public final class CredentialProfileBindingInvariant {
                     configId));
         }
 
-        // Invariant 2 -- exempted for the closed list of AD-8, and only for it. Those types keep
-        // cnf_required: true with no proof_types_supported on purpose: their cnf comes from the
-        // holder_key in the issuance request, not from a key proof.
-        if (profile.cnfRequired() && !bound && !HolderBindingExemption.isExempt(configId)) {
+        // Invariant 2 -- no exceptions either (EUD-254 AD-8): a type that writes cnf declares the key
+        // proof that supplies it, whatever its delivery mode.
+        if (profile.cnfRequired() && !bound) {
             throw new IllegalStateException(String.format(
                     "Incoherent credential profile '%s': 'cnf_required' is true but "
                             + "'proof_types_supported' is absent or empty, so no holder key can ever "

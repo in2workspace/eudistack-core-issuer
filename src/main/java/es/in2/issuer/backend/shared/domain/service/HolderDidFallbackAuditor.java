@@ -8,21 +8,20 @@ import org.springframework.stereotype.Component;
 import java.util.Map;
 
 /**
- * Derives the holder {@code did:key} from a jwk-shaped {@code cnf} for the EUD-168 AD-8 exempt
- * credential types, auditing the case where {@link DidKeyDerivation#deriveDidKeyFromJwk} falls back
- * to a random {@code urn:uuid} instead of throwing (TD-09).
+ * Derives the holder {@code did:key} from a jwk-shaped {@code cnf} -- the {@code holder_key} of a
+ * direct delivery -- auditing the case where {@link DidKeyDerivation#deriveDidKeyFromJwk} falls
+ * back to a random {@code urn:uuid} instead of throwing (TD-09).
  *
  * <p>{@code null} is returned unless the derivation actually produced a {@code did:...} identifier:
  * binding a fabricated, unrelated identifier into {@code mandatee.id} would be worse than leaving it
- * unbound. D1/D2 canonicalize {@code holder_key} to fixed-length coordinates before either caller
- * below can reach this, so the fallback is unreachable in practice for a value that already passed
- * {@code HolderKey.validateAndCanonicalizeJwk} -- kept as a correlatable signal, distinguishable from
- * an operational {@code WARN}, in case a future Nimbus version or a second, unvalidated caller of
- * {@link DidKeyDerivation} changes that.
+ * unbound. Every jwk that reaches this has been canonicalized to fixed-length coordinates by
+ * {@code EcP256PublicJwk} first, so the fallback is unreachable in practice -- kept as a
+ * correlatable signal, distinguishable from an operational {@code WARN}, in case a future Nimbus
+ * version changes that.
  *
- * <p>Shared between {@code IssuanceWorkflowImpl}'s direct leg and
- * {@code Oid4VciCredentialWorkflowImpl}'s wallet leg, which both apply the same guard for the same
- * AD-8 exemption.
+ * <p>Called by {@code IssuanceWorkflowImpl}'s direct leg. {@code Oid4VciCredentialWorkflowImpl}'s
+ * wallet leg calls it only for a proof whose binding has no subject, since a jwk proof already
+ * carries its did:key and is refused when none can be derived (EUD-406 EC-03).
  */
 @Slf4j
 @Component
