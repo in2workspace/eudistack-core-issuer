@@ -512,6 +512,39 @@ class RevocationWorkflowTest {
     }
 
     @Test
+    void withdrawDeliveredDraft_whenTheListIsUnavailable_leavesTheDraftAsItWas() {
+        // The bug being fixed was "withdrawn without marking the list": a list failure must not end in a withdrawal
+        mockProcedure.setCredentialStatus(CredentialStatusEnum.DRAFT);
+        when(issuanceService.getIssuanceById(ISSUANCE_ID)).thenReturn(Mono.just(mockProcedure));
+        when(statusListProvider.revoke(eq(ISSUANCE_ID), isNull(), eq("https://issuer.example.com"), any()))
+                .thenReturn(Mono.error(new StatusListUnavailableException("status list unavailable", null)));
+
+        StepVerifier.create(revocationWorkflow.withdrawDeliveredDraft(PROCESS_ID, ISSUANCE_ID, "https://issuer.example.com"))
+                .expectError(StatusListUnavailableException.class)
+                .verify();
+
+        verify(issuanceService, never()).withdrawIssuance(any());
+        assertTrue(auditTrail.all().isEmpty());
+    }
+
+    @Test
+    void withdrawDeliveredDraft_whenSigningFailsAfterTheChange_propagatesSoTheTransactionRollsBack() {
+        // The provider ran the withdrawal inside its transaction and then the QTSP failed: the error must reach the
+        // caller (the provider rolls back) and is not turned into a withdrawal on its own
+        mockProcedure.setCredentialStatus(CredentialStatusEnum.DRAFT);
+        when(issuanceService.getIssuanceById(ISSUANCE_ID)).thenReturn(Mono.just(mockProcedure));
+        when(issuanceService.withdrawIssuance(ISSUANCE_ID)).thenReturn(Mono.empty());
+        when(statusListProvider.revoke(eq(ISSUANCE_ID), isNull(), eq("https://issuer.example.com"), any()))
+                .thenAnswer(inv -> inv.<Mono<Void>>getArgument(3).then(Mono.error(new RemoteSignatureException("QTSP down"))));
+
+        StepVerifier.create(revocationWorkflow.withdrawDeliveredDraft(PROCESS_ID, ISSUANCE_ID, "https://issuer.example.com"))
+                .expectError(RemoteSignatureException.class)
+                .verify();
+
+        verify(issuanceService, times(1)).withdrawIssuance(ISSUANCE_ID);
+    }
+
+    @Test
     void withdrawDeliveredDraft_notADraft_isRefused() {
         mockProcedure.setCredentialStatus(CredentialStatusEnum.VALID);
         when(issuanceService.getIssuanceById(ISSUANCE_ID)).thenReturn(Mono.just(mockProcedure));
