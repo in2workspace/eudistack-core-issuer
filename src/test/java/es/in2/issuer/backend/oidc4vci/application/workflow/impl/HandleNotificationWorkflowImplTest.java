@@ -165,8 +165,8 @@ class HandleNotificationWorkflowImplTest {
         when(issuance.getCredentialStatus()).thenReturn(CredentialStatusEnum.DRAFT);
         when(notificationCacheStore.get("nid-1")).thenReturn(Mono.just(issuanceId.toString()));
         when(issuanceService.getIssuanceById(issuanceId.toString())).thenReturn(Mono.just(issuance));
-        when(issuanceService.withdrawIssuance(issuanceId.toString())).thenReturn(Mono.empty());
-        when(revocationWorkflow.revokeSystem(any(), any(), any(), any(), any())).thenReturn(Mono.empty());
+        when(revocationWorkflow.withdrawDeliveredDraft(processId, issuanceId.toString(), publicBaseUrl))
+                .thenReturn(Mono.just(true));
         NotificationRequest request = new NotificationRequest("nid-1", NotificationEvent.CREDENTIAL_DELETED, "desc");
 
         // Act
@@ -185,7 +185,8 @@ class HandleNotificationWorkflowImplTest {
         when(issuance.getCredentialStatus()).thenReturn(CredentialStatusEnum.DRAFT);
         when(notificationCacheStore.get("nid-1")).thenReturn(Mono.just(issuanceId.toString()));
         when(issuanceService.getIssuanceById(issuanceId.toString())).thenReturn(Mono.just(issuance));
-        when(issuanceService.withdrawIssuance(issuanceId.toString())).thenReturn(Mono.error(new IllegalStateException("db down")));
+        when(revocationWorkflow.withdrawDeliveredDraft(processId, issuanceId.toString(), publicBaseUrl))
+                .thenReturn(Mono.error(new IllegalStateException("db down")));
         NotificationRequest request = new NotificationRequest("nid-1", NotificationEvent.CREDENTIAL_DELETED, "desc");
 
         // Act
@@ -194,7 +195,6 @@ class HandleNotificationWorkflowImplTest {
         // Assert
         StepVerifier.create(handled).verifyComplete();
         assertTrue(auditTrail.all().isEmpty());
-        verifyNoInteractions(revocationWorkflow);
     }
 
     @Test
@@ -220,14 +220,13 @@ class HandleNotificationWorkflowImplTest {
     }
 
     @Test
-    void handleNotification_deleted_draftWhenTheStatusListCannotBeMarked_shouldNotClaimARevocation() {
-        // Arrange
+    void handleNotification_deleted_draftNeverDelivered_shouldWithdrawWithoutClaimingARevocation() {
+        // Arrange: no list position (never delivered): withdrawn only (UX CGCOM, punto 6)
         when(issuance.getCredentialStatus()).thenReturn(CredentialStatusEnum.DRAFT);
         when(notificationCacheStore.get("nid-1")).thenReturn(Mono.just(issuanceId.toString()));
         when(issuanceService.getIssuanceById(issuanceId.toString())).thenReturn(Mono.just(issuance));
-        when(issuanceService.withdrawIssuance(issuanceId.toString())).thenReturn(Mono.empty());
-        when(revocationWorkflow.revokeSystem(any(), any(), any(), any(), any()))
-                .thenReturn(Mono.error(new IllegalStateException("status list unavailable")));
+        when(revocationWorkflow.withdrawDeliveredDraft(processId, issuanceId.toString(), publicBaseUrl))
+                .thenReturn(Mono.just(false));
         NotificationRequest request = new NotificationRequest("nid-1", NotificationEvent.CREDENTIAL_DELETED, "desc");
 
         // Act
@@ -345,25 +344,21 @@ class HandleNotificationWorkflowImplTest {
     }
 
     @Test
-    void handleNotification_deleted_draft_shouldWithdrawAndRevokeStatusList() {
+    void handleNotification_deleted_draft_shouldWithdrawAndMarkTheStatusListTogether() {
         when(issuance.getCredentialStatus()).thenReturn(CredentialStatusEnum.DRAFT);
         when(notificationCacheStore.get("nid-1")).thenReturn(Mono.just(issuanceId.toString()));
         when(issuanceService.getIssuanceById(issuanceId.toString()))
                 .thenReturn(Mono.just(issuance));
-        when(issuanceService.withdrawIssuance(issuanceId.toString()))
-                .thenReturn(Mono.empty());
-        when(revocationWorkflow.revokeSystem(
-                processId, issuanceId.toString(), null, RevocationWorkflow.ACTOR_OID4VCI_NOTIFICATION, publicBaseUrl))
-                .thenReturn(Mono.empty());
+        when(revocationWorkflow.withdrawDeliveredDraft(processId, issuanceId.toString(), publicBaseUrl))
+                .thenReturn(Mono.just(true));
 
         NotificationRequest request = new NotificationRequest("nid-1", NotificationEvent.CREDENTIAL_DELETED, "desc");
 
         StepVerifier.create(handleNotificationWorkflow.handleNotification(processId, request, bearerToken, publicBaseUrl))
                 .verifyComplete();
 
-        verify(issuanceService).withdrawIssuance(issuanceId.toString());
-        verify(revocationWorkflow).revokeSystem(
-                processId, issuanceId.toString(), null, RevocationWorkflow.ACTOR_OID4VCI_NOTIFICATION, publicBaseUrl);
+        verify(revocationWorkflow).withdrawDeliveredDraft(processId, issuanceId.toString(), publicBaseUrl);
+        verify(revocationWorkflow, never()).revokeSystem(any(), any(), any(), any(), any());
     }
 
     @Test

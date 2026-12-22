@@ -204,24 +204,21 @@ public class HandleNotificationWorkflowImpl implements HandleNotificationWorkflo
     }
 
     /**
-     * credential_deleted: DRAFT -> WITHDRAWN + revoke status list entry
+     * credential_deleted: DRAFT -> WITHDRAWN and the delivered attestation's position marked in the list, together
+     * (UX CGCOM, punto 6). Before, the process was withdrawn first and the revocation, which only accepts a VALID
+     * process, then failed silently: the list was never marked.
      */
     private Mono<Void> handleDeleted(String processId, Issuance issuance, String publicIssuerBaseUrl) {
         String issuanceId = issuance.getIssuanceId().toString();
-        log.info("[{}] credential_deleted: withdrawing issuanceId={}", processId, issuanceId);
+        log.info("[{}] credential_deleted: withdrawing issuanceId={} and marking its list position", processId, issuanceId);
 
-        return issuanceService.withdrawIssuance(issuanceId)
-                .then(Mono.defer(() -> revokeCredentialFromDecoded(processId, issuance, publicIssuerBaseUrl)
-                        .thenReturn(true)
-                        .doOnSuccess(revoked -> log.info("[{}] credential_deleted: issuanceId={} withdrawn and status list entry revoked",
-                                processId, issuanceId))
-                        .onErrorResume(e -> {
-                            log.warn("[{}] credential_deleted: error processing issuanceId={}: {}",
-                                    processId, issuanceId, e.getMessage());
-                            return Mono.just(false);
-                        })
-                        .flatMap(revoked -> auditTrail.stageBestEffort(
-                                notificationReceived(issuance, NotificationEvent.CREDENTIAL_DELETED, revoked)))))
+        return revocationWorkflow.withdrawDeliveredDraft(processId, issuanceId, publicIssuerBaseUrl)
+                .doOnSuccess(marked -> log.info("[{}] credential_deleted: issuanceId={} withdrawn, list marked={}",
+                        processId, issuanceId, marked))
+                // Only a notice that was applied leaves its event (EUD-329 D27c): the list and the withdrawal
+                // commit together, so a failure of either leaves the draft as it was and nothing to trace.
+                .flatMap(marked -> auditTrail.stageBestEffort(
+                        notificationReceived(issuance, NotificationEvent.CREDENTIAL_DELETED, marked)))
                 .onErrorResume(e -> {
                     log.warn("[{}] credential_deleted: error processing issuanceId={}: {}",
                             processId, issuanceId, e.getMessage());
@@ -232,16 +229,5 @@ public class HandleNotificationWorkflowImpl implements HandleNotificationWorkflo
     private AuditEntry notificationReceived(Issuance issuance, NotificationEvent event, boolean revoked) {
         return IssuanceAuditEvents.notificationReceived(
                 issuance.getIssuanceId().toString(), event.name().toLowerCase(Locale.ROOT), revoked);
-    }
-
-    private Mono<Void> revokeCredentialFromDecoded(String processId, Issuance issuance, String publicIssuerBaseUrl) {
-        String issuanceId = issuance.getIssuanceId().toString();
-        return revocationWorkflow.revokeSystem(processId, issuanceId, null, RevocationWorkflow.ACTOR_OID4VCI_NOTIFICATION, publicIssuerBaseUrl)
-                .doFirst(() -> log.info("processId={} action=revokeCredential status=started issuanceId={}",
-                        processId, issuanceId))
-                .doOnSuccess(v -> log.info("processId={} action=revokeCredential status=completed issuanceId={}",
-                        processId, issuanceId))
-                .doOnError(e -> log.warn("processId={} action=revokeCredential status=failed issuanceId={} error={}",
-                        processId, issuanceId, e.getMessage(), e));
     }
 }
