@@ -33,7 +33,7 @@ report and the summary for review:
   - SHARED_TIMESTAMP   same exact date on >= SHARED_TIMESTAMP_MIN rows
 Warnings never change what is written nor the exit code.
 
-Works the same on SBX (data already migrated) and PRD (run after 02 + 03):
+Works the same on any DOME environment and tenant (run after 02 + 03):
 only the .env changes. Idempotent: only rows with created_at IS NULL are read,
 and the UPDATE re-checks that condition, so re-runs never overwrite a value.
 To undo a real run, use 05_backfill_created_at_rollback.py with its report.
@@ -44,7 +44,7 @@ and is never written to the log or the report.
 Usage:
     python 05_backfill_created_at.py --dry-run
     python 05_backfill_created_at.py
-    python 05_backfill_created_at.py --schema dome-dev2_issuer --dry-run
+    python 05_backfill_created_at.py --schema <tenant>_issuer --dry-run
 """
 
 import argparse

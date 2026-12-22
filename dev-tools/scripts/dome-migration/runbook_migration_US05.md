@@ -4,17 +4,17 @@
 
 | Campo | Valor |
 |---|---|
-| **Tenant** | DOME (`dome_issuer`). Otro tenant con `TARGET_SCHEMA` (DOME DEV2: `dome-dev2_issuer`), sección 4.2 |
-| **Sistema origen** | `issuer.credential_procedure` — IONOS Postgres · schema `issuer` · base `identity` |
-| **Sistema destino** | `dome_issuer.issuance` — EUDIStack / AWS RDS |
-| **Volumen PRD** | 1 224 registros |
-| **Revisión** | 1.7 · 2026-12-17 — añadido paso 5 (`06_set_credential_type.py`): identificador de perfil de cada emisión migrada, con su rollback · 1.6 · 2026-12-11 — comprobación y vaciado del destino con `empty_target.sql` (prerrequisitos); `\cd` antes del `\copy` · 1.5 · 2026-12-10 — exportación (4.1) con `\copy` en una sola línea y sesión de solo lectura · 1.4 · 2026-12-03 — tenant destino configurable (`TARGET_SCHEMA`, admite guion); el ETL rellena `last_changed_at` y `subject_search` y fuerza el reindexado de identificadores de búsqueda (issuer V20–V22) · 1.3 · 2026-10-16 — añadido rollback del paso 4 (`05_backfill_created_at_rollback.py`) · 1.2 · 2026-10-15 — una fecha posterior a `updated_at` deja de ser aviso y omite la fila (`SKIPPED_AFTER_UPDATED_AT`) · 1.1 · 2026-10-14 — añadido paso 4 (backfill de `created_at`) |
+| **Tenant** | Cualquier tenant de destino, con `TARGET_SCHEMA` = `<tenant>_issuer` (sección 4.2). Por defecto `dome_issuer` (PRD de DOME); por ejemplo, `dome-dev2_issuer` para DOME DEV2 |
+| **Sistema origen** | `issuer.credential_procedure` del entorno de DOME que se migra (Issuer 2.2.23) — IONOS Postgres · schema `issuer` · base `identity` |
+| **Sistema destino** | `<tenant>_issuer.issuance` — EUDIStack / AWS RDS |
+| **Volumen de referencia** | 1 224 registros (primer CSV de PRD de DOME; cada entorno tiene el suyo) |
+| **Revisión** | 1.8 · 2026-12-22 — genérico para cualquier entorno de DOME y tenant de destino; `empty_target.sql` solo cuenta (si el destino no está vacío, la migración se detiene); las `VerifiableCertification` en el paso 5; no volver a habilitar los perfiles legacy · 1.7 · 2026-12-17 — añadido paso 5 (`06_set_credential_type.py`): identificador de perfil de cada emisión migrada, con su rollback · 1.6 · 2026-12-11 — comprobación y vaciado del destino con `empty_target.sql` (prerrequisitos); `\cd` antes del `\copy` · 1.5 · 2026-12-10 — exportación (4.1) con `\copy` en una sola línea y sesión de solo lectura · 1.4 · 2026-12-03 — tenant destino configurable (`TARGET_SCHEMA`, admite guion); el ETL rellena `last_changed_at` y `subject_search` y fuerza el reindexado de identificadores de búsqueda (issuer V20–V22) · 1.3 · 2026-10-16 — añadido rollback del paso 4 (`05_backfill_created_at_rollback.py`) · 1.2 · 2026-10-15 — una fecha posterior a `updated_at` deja de ser aviso y omite la fila (`SKIPPED_AFTER_UPDATED_AT`) · 1.1 · 2026-10-14 — añadido paso 4 (backfill de `created_at`) |
 
 ---
 
 ## 1. Contexto
 
-La base de datos legacy `identity` (IONOS) almacena las credenciales del tenant DOME en `issuer.credential_procedure`. EUDIStack v3 introduce un modelo de issuance reestructurado en `dome_issuer.issuance`. Esta migración traslada los registros al nuevo schema mediante tres scripts Python que deben ejecutarse en orden.
+La base de datos legacy `identity` (IONOS) de cada entorno de DOME (SBX, DEV2, PRD…) almacena las credenciales en `issuer.credential_procedure`. EUDIStack v3 introduce un modelo de issuance reestructurado en `<tenant>_issuer.issuance`, en el esquema del tenant de destino. Esta migración traslada los registros al nuevo schema mediante tres scripts Python que deben ejecutarse en orden.
 
 Los scripts operan sobre un CSV extraído de la fuente (lectura única, sin acceso directo a la BD origen). El destino recibe los datos en dos fases — staging → issuance — con reconciliación auditable al final.
 
@@ -40,14 +40,14 @@ issuer.credential_procedure  ──────►  [01] staging
 | `config.py` | Lee toda la configuración desde variables de entorno / `.env` |
 | `status_mapping.py` | Mapeo canónico `credential_status` origen → destino |
 | `subject_search.py` | Forma de búsqueda del `subject` (copia de `SubjectSearch.normalize` del issuer) |
-| `01_load_staging.py` | Carga CSV a `dome_issuer.issuance_staging` |
+| `01_load_staging.py` | Carga CSV a `<TARGET_SCHEMA>.issuance_staging` |
 | `02_etl_migrate.py` | ETL: transforma y mueve staging → issuance + auditoría |
 | `03_reconcile.py` | Reconciliación: conteos, hashes, informe Markdown |
 | `04_rollback.py` | Rollback controlado de la migración (opcional) |
 | `05_backfill_created_at.py` | Post-migración: rellena `created_at` vacío a partir de la fecha del JSON de la credencial |
 | `05_backfill_created_at_rollback.py` | Rollback del backfill: devuelve a `NULL` el `created_at` de las filas que rellenó (opcional) |
 | `06_set_credential_type.py` | Post-migración: da a cada emisión migrada el identificador de su perfil (`credential_type`), para que la encuentre el filtro por tipo del portal. Incluye el rollback (`--rollback`) |
-| `empty_target.sql` | Antes de todo: cuenta lo que ya hay en el esquema del tenant destino (emisiones, listas de estado) y, con `-v confirm=yes`, lo vacía si son pruebas descartables |
+| `empty_target.sql` | Antes de todo: cuenta lo que ya hay en el esquema del tenant destino (emisiones, listas de estado, instrucciones de revocación). Solo lee |
 | `requirements.txt` | Dependencias Python (`psycopg2-binary`, `python-dotenv`) |
 | `.env` | Credenciales y rutas (no commitear) |
 | `.env.example` | Plantilla de `.env` |
@@ -62,7 +62,7 @@ Las listas de estado (`issuer.status_list` y `issuer.status_list_index`) se migr
 - [ ] Cliente `psql` disponible (para extraer el CSV de IONOS)
 - [ ] Acceso de red desde esta máquina a la BD destino (AWS RDS o Docker local)
 - [ ] Schema del tenant destino (`TARGET_SCHEMA`) ya existente en la BD destino, con Flyway del issuer aplicado hasta la versión actual (incluidas V20–V22)
-- [ ] El tenant destino no ha emitido nada: `psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v schema=<TARGET_SCHEMA> -f empty_target.sql` da todo 0. Si hay pruebas descartables, el mismo comando con `-v confirm=yes` las borra (también la credencial de administrador del tenant, que se vuelve a emitir después). Con emisiones previas, la reconciliación no cuadra
+- [ ] El tenant destino no ha emitido nada: `psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v schema=<TARGET_SCHEMA> -f empty_target.sql` da todo 0. **Si algún recuento no es 0, la migración se detiene** y se investiga de dónde salen esas filas antes de seguir: con emisiones previas la reconciliación no cuadra y las listas de estado chocan. Estos scripts no vacían el destino
 - [ ] CSV extraído de IONOS y disponible localmente (ver paso 4.1)
 - [ ] Archivo `.env` configurado con las credenciales correctas (ver paso 4.2)
 - [ ] **PRD únicamente:** snapshot manual de RDS tomado antes de empezar (ver sección 10)
@@ -135,9 +135,9 @@ DB_USER=<usuario>
 DB_PASSWORD=<contraseña>
 DB_SSLMODE=disable          # Docker local: disable | AWS RDS (STG/PRD): require
 
-# Esquema del Issuer del tenant destino: <slug>_issuer. Por defecto dome_issuer.
-# Con guion se escribe tal cual, sin comillas: los scripts lo citan.
-TARGET_SCHEMA=dome-dev2_issuer
+# Esquema del Issuer del tenant destino: <tenant>_issuer. Por defecto dome_issuer.
+# Con guion se escribe tal cual, sin comillas: los scripts lo citan (p. ej. dome-dev2_issuer).
+TARGET_SCHEMA=<tenant>_issuer
 
 CSV_INPUT_PATH=/ruta/al/credential_procedure.csv
 REPORT_OUTPUT_DIR=./reports/
@@ -244,7 +244,7 @@ Código de salida `0` = éxito. Código `1` = discrepancia (ver sección 9).
 
 Ejecutar **después** de que el paso 3 termine en `RECONCILIATION PASSED`.
 
-**Por qué es necesario:** una parte del histórico llega a `dome_issuer.issuance` con `created_at = NULL`, y el ETL lo copia tal cual:
+**Por qué es necesario:** una parte del histórico llega a `<TARGET_SCHEMA>.issuance` con `created_at = NULL`, y el ETL lo copia tal cual:
 
 - Credenciales emitidas antes de la migración `V7` del issuer v2 (2025-11-05), que añadió la columna `created_at` sin rellenar las filas existentes.
 - Credenciales emitidas por el issuer v2 desde la versión 2.2.11 (2026-01-29): por un bug de auditoría (id preasignado sin `@Version`), Spring Data nunca rellenaba `created_at` ni `created_by`.
@@ -295,7 +295,7 @@ Código de salida `0` = todas las filas rellenadas. Código `1` = hay filas sin 
 | `SHARED_TIMESTAMP` | La misma fecha exacta en 3 o más filas — copiada de la petición, no generada al emitir |
 | `FUTURE` | Fecha posterior al momento de ejecución |
 
-Referencia SBX (2026-10-14): 107 filas con aviso de 1.156 — 89 LabelCredential y 6 VerifiableCertification a `2024-08-22T00:00:00Z`, 7 LabelCredential a `2025-09-24T09:56:59.296Z` y 5 LEARCredentialMachine a `2024-01-01T08:00:00Z`. Se decidió dejarlas con la fecha del JSON.
+Ejemplo, SBX (2026-10-14): 107 filas con aviso de 1.156 — 89 LabelCredential y 6 VerifiableCertification a `2024-08-22T00:00:00Z`, 7 LabelCredential a `2025-09-24T09:56:59.296Z` y 5 LEARCredentialMachine a `2024-01-01T08:00:00Z`. Se decidió dejarlas con la fecha del JSON.
 
 - **Idempotente:** solo lee filas con `created_at IS NULL` y el `UPDATE` vuelve a comprobarlo, así que nunca sobrescribe un valor existente.
 - **Sin PII en logs ni en el informe:** solo se registran `issuance_id`, resultado, fuente y fecha asignada.
@@ -323,8 +323,8 @@ Lo que no reconoce no lo toca: queda en el informe con el motivo (`SKIPPED_*`). 
 
 **Antes de ejecutarlo, en este orden:**
 
-- [ ] Portal desplegado con la corrección que muestra las credenciales legacy con el perfil vigente (EUD-392).
-- [ ] Issuer 3.19.0 o posterior, cuyo filtro por tipo no distingue la versión. Con una versión anterior, las migradas siguen sin aparecer.
+- [ ] Portal de administración 3.15.2 o posterior y wallet 3.23.1 o posterior, que muestran las credenciales legacy con el perfil vigente (EUD-392).
+- [ ] Issuer 3.19.0 o posterior, cuyo filtro por tipo no distingue la versión (parámetro `all_versions`). Con una versión anterior, las migradas siguen sin aparecer.
 - [ ] Perfiles legacy deshabilitados en el tenant. Si están habilitados, el portal muestra las migradas con ellos, y les faltan campos (por ejemplo, el número de serie). El script se detiene si encuentra alguno:
   ```sql
   UPDATE "<TARGET_SCHEMA>".tenant_credential_profile
@@ -340,7 +340,11 @@ python 06_set_credential_type.py --dry-run   # revisar el resumen y el CSV
 python 06_set_credential_type.py
 ```
 
-Guardar el CSV de la ejecución real: es la entrada del rollback. Código de salida `0` = todas las filas con perfil; `1` = hay filas sin cambiar, para revisar; `2` = detenido sin escribir nada (perfiles habilitados, o no existe el esquema).
+Guardar el CSV de la ejecución real fuera de la máquina si hace falta: es la entrada del rollback (`reports/` está en `.gitignore`). Código de salida `0` = todas las filas con perfil; `1` = hay filas sin cambiar, para revisar; `2` = detenido sin escribir nada (perfiles habilitados, o no existe el esquema).
+
+**`VerifiableCertification`:** no tienen perfil, así que el script se las salta (`SKIPPED_NO_PROFILE`) y se quedan con el tipo antiguo (`VERIFIABLE_CERTIFICATION`). No se borran. Como siempre hay alguna en DOME, el script termina con código `1`: si todas las filas del informe sin cambiar son `VerifiableCertification`, no es un error.
+
+**No volver a habilitar los perfiles legacy** después del paso 5: el portal mostraría las migradas con ellos, sin algunos campos en el detalle.
 
 - **Idempotente:** solo lee filas cuyo `credential_type` no es ya un identificador de perfil.
 - **Todo o nada:** una sola transacción.
@@ -350,7 +354,7 @@ Guardar el CSV de la ejecución real: es la entrada del rollback. Código de sal
 
 ## 5. Validación post-migración
 
-> Las consultas usan `dome_issuer`: sustituirlo por el esquema del tenant (con guion, entre comillas dobles: `"dome-dev2_issuer"`).
+> Las consultas usan `dome_issuer` (PRD de DOME): sustituirlo por el esquema del tenant (con guion, entre comillas dobles, p. ej. `"dome-dev2_issuer"`).
 
 Ejecutar estas consultas en la BD destino para verificar el estado:
 
@@ -382,9 +386,19 @@ SELECT credential_type, COUNT(*) AS n
 FROM dome_issuer.issuance
 WHERE created_at IS NULL
 GROUP BY credential_type;
+
+-- Emisiones por tipo y estado (antes y después del paso 5). Después del paso 5 no queda
+-- ninguna LEAR_CREDENTIAL_EMPLOYEE, LEAR_CREDENTIAL_MACHINE ni LABEL_CREDENTIAL; sí pueden
+-- quedar VERIFIABLE_CERTIFICATION
+SELECT credential_type, credential_status, COUNT(*)
+FROM dome_issuer.issuance
+GROUP BY ROLLUP (credential_type, credential_status) ORDER BY 1, 2;
+
+-- Perfiles habilitados del tenant: ninguno legacy después del paso 5
+SELECT credential_configuration_id FROM dome_issuer.tenant_credential_profile WHERE enabled ORDER BY 1;
 ```
 
-**Resultados esperados en PRD:**
+**Ejemplo de resultados esperados (primer CSV de PRD de DOME; cada entorno da los suyos):**
 
 | Estado destino | Recuento estimado |
 |---|--:|
@@ -409,7 +423,7 @@ $expected -eq $actual
 sha256sum -c migration_report_YYYYMMDD_HHMMSS.md.sha256
 ```
 
-El aggregate hash de PRD será diferente al de SBX. Guardarlo del informe como evidencia post-cutover.
+El aggregate hash es distinto en cada entorno. Guardarlo del informe como evidencia post-cutover.
 
 ---
 
@@ -449,7 +463,7 @@ Cualquier valor no listado provoca `UnmappedStatusError` y aborta el chunk actua
 
 ## 8. Campos descartados del origen
 
-Los siguientes campos de `issuer.credential_procedure` no tienen equivalente en `dome_issuer.issuance` y se descartan durante la migración. Es una decisión acordada, no una omisión accidental.
+Los siguientes campos de `issuer.credential_procedure` no tienen equivalente en `<TARGET_SCHEMA>.issuance` y se descartan durante la migración. Es una decisión acordada, no una omisión accidental.
 
 | Campo origen | Motivo del descarte |
 |---|---|
@@ -457,7 +471,7 @@ Los siguientes campos de `issuer.credential_procedure` no tienen equivalente en 
 | `signature_mode` | Concepto eliminado en EUDIStack v3 |
 | `notification_id` | ID interno de notificación legacy, sin equivalente en v3 |
 
-Estos campos siguen disponibles en `dome_issuer.issuance_staging`, que persiste después del ETL y puede consultarse para trazabilidad.
+Estos campos siguen disponibles en `<TARGET_SCHEMA>.issuance_staging`, que persiste después del ETL y puede consultarse para trazabilidad.
 
 ---
 
@@ -487,7 +501,7 @@ Estos campos siguen disponibles en `dome_issuer.issuance_staging`, que persiste 
 
 ---
 
-### ERROR: `Schema dome_issuer does not exist` (exit code 2)
+### ERROR: `Schema <TARGET_SCHEMA> does not exist` (exit code 2)
 
 **Causa:** Las migraciones Flyway no se han ejecutado en el entorno destino.
 **Solución:** Ejecutar el pipeline de Flyway en el entorno correspondiente antes de lanzar el ETL.
@@ -518,7 +532,7 @@ Estos campos siguen disponibles en `dome_issuer.issuance_staging`, que persiste 
 
 ### ERROR: `RECONCILIATION FAILED` — Tampered hashes > 0
 
-**Causa:** Se han modificado directamente los valores de `target_hash` en `dome_issuer.migration_audit` después de la migración.
+**Causa:** Se han modificado directamente los valores de `target_hash` en `<TARGET_SCHEMA>.migration_audit` después de la migración.
 **Solución:** Investigar quién modificó la tabla de auditoría. Si la integridad está comprometida, hacer rollback y re-ejecutar la migración completa.
 
 ---
@@ -555,7 +569,7 @@ Estos campos siguen disponibles en `dome_issuer.issuance_staging`, que persiste 
 >   --db-snapshot-identifier dome-migration-pre-etl-YYYYMMDD
 > ```
 >
-> El rollback SQL descrito abajo solo funciona si `dome_issuer.issuance` no ha recibido escrituras de producto entre el ETL y el rollback. Si hubo escrituras, restaurar desde el snapshot es la única opción segura.
+> El rollback SQL descrito abajo solo funciona si `<TARGET_SCHEMA>.issuance` no ha recibido escrituras de producto entre el ETL y el rollback. Si hubo escrituras, restaurar desde el snapshot es la única opción segura.
 
 ---
 
@@ -684,6 +698,7 @@ python 06_set_credential_type.py --rollback reports/set_credential_type_dome_iss
 ## 11. Orden de ejecución resumido
 
 ```
+[ ] 0. psql -f empty_target.sql             <- todo 0; si no, detener e investigar
 [ ] 1. psql → exportar CSV desde IONOS
 [ ] 2. Copiar CSV a esta máquina
 [ ] 3. Configurar .env (credenciales destino, DB_SSLMODE, ruta CSV)
@@ -699,6 +714,8 @@ python 06_set_credential_type.py --rollback reports/set_credential_type_dome_iss
 [ ] 13. Deshabilitar los perfiles legacy del tenant (4.7)
 [ ] 14. python 06_set_credential_type.py --dry-run  <- revisar resumen y CSV
 [ ] 15. python 06_set_credential_type.py            <- guardar el CSV: entrada del rollback del paso 5
+                                                      (código 1 con solo VerifiableCertification sin cambiar: correcto)
+[ ] 16. No volver a habilitar los perfiles legacy
 [PRD] Guardar aggregate hash del informe como evidencia post-cutover
 [PRD] Eliminar CSV local tras confirmar migración exitosa
 ```

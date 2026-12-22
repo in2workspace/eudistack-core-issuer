@@ -21,7 +21,7 @@ Usage:
     python 05_backfill_created_at_rollback.py --report reports/<real-run>.csv --dry-run
     python 05_backfill_created_at_rollback.py --report reports/<real-run>.csv
     python 05_backfill_created_at_rollback.py --report reports/<real-run>.csv --yes
-    python 05_backfill_created_at_rollback.py --report reports/<real-run>.csv --schema dome-dev2_issuer
+    python 05_backfill_created_at_rollback.py --report reports/<real-run>.csv --schema <tenant>_issuer
 """
 
 import argparse

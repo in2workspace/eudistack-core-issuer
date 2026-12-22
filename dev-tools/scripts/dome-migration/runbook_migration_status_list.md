@@ -4,11 +4,11 @@
 
 | Campo | Valor |
 |---|---|
-| **Tenant** | DOME (por defecto `dome_issuer`; otro tenant con `-v schema=...`) |
-| **Sistema origen** | IONOS Postgres · schema `issuer` · base `identity` |
+| **Tenant** | Cualquier tenant de destino, con `-v schema=<tenant>_issuer`. Por defecto `dome_issuer` (PRD de DOME); por ejemplo, `dome-dev2_issuer` para DOME DEV2 |
+| **Sistema origen** | Issuer legacy del entorno de DOME que se migra (2.2.23) — IONOS Postgres · schema `issuer` · base `identity` |
 | **Sistema destino** | Esquema del Issuer del tenant en EUDIStack / AWS RDS |
-| **Volumen SBX** | 1 lista y 375 índices (primera ejecución, 2026-06-23) |
-| **Revisión** | 1.1 · 2026-12-11 — comprobación y vaciado del destino con `empty_target.sql`; índices sin emisión tras migrar las emisiones; *keepalives* en la conexión · 1.0 · 2026-12-03 — procedimiento ejecutado a mano en SBX, pasado a scripts SQL |
+| **Volumen de referencia** | SBX: 1 lista y 375 índices (primera ejecución, 2026-06-23) |
+| **Revisión** | 1.2 · 2026-12-22 — genérico para cualquier entorno de DOME y tenant de destino; `empty_target.sql` solo cuenta: si el destino no está vacío, la migración se detiene · 1.1 · 2026-12-11 — comprobación y vaciado del destino con `empty_target.sql`; índices sin emisión tras migrar las emisiones; *keepalives* en la conexión · 1.0 · 2026-12-03 — procedimiento ejecutado a mano en SBX, pasado a scripts SQL |
 
 ---
 
@@ -60,7 +60,7 @@ Los CSV y las copias de seguridad contienen datos de credenciales: están en `.g
 - [ ] Acceso de lectura a la BD origen (túnel o port-forward al Postgres legacy) en `SOURCE_DATABASE_URL`
 - [ ] Acceso a la BD destino en `TARGET_DATABASE_URL` (por ejemplo `postgresql://USER@HOST:5432/eudistack?sslmode=require&keepalives=1&keepalives_idle=30&keepalives_interval=10&keepalives_count=3`; la contraseña, en `PGPASSWORD` o `.pgpass`, nunca en el historial). Los *keepalives* evitan que el RDS corte la conexión mientras espera
 - [ ] Esquema del tenant creado y con Flyway aplicado (existen `status_list` y `status_list_index`)
-- [ ] El tenant no ha emitido nada todavía: sus tablas de lista de estado deben estar vacías (sección 7.1). Se comprueba con `empty_target.sql`, en la carpeta `dome-migration/`:
+- [ ] El tenant no ha emitido nada todavía: sus tablas de lista de estado deben estar vacías (sección 7.1). Se comprueba con `empty_target.sql`, en la carpeta `dome-migration/` (solo cuenta; **si algún recuento no es 0, la migración se detiene** y se investiga):
   ```bash
   psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v schema=<schema> -f <ruta>/empty_target.sql
   ```
@@ -71,7 +71,7 @@ Los CSV y las copias de seguridad contienen datos de credenciales: están en `.g
 
 ## 4. Paso a paso
 
-Todos los comandos se ejecutan desde la carpeta donde están (o van a estar) los CSV. `schema` es el esquema del Issuer del tenant destino; si se omite, `dome_issuer`. Con guion hay que pasarlo igual, sin comillas: los scripts lo citan (`-v schema=dome-dev2_issuer`).
+Todos los comandos se ejecutan desde la carpeta donde están (o van a estar) los CSV. `schema` es el esquema del Issuer del tenant destino; si se omite, `dome_issuer`. Con guion hay que pasarlo igual, sin comillas: los scripts lo citan (p. ej. `-v schema=dome-dev2_issuer`).
 
 ### 4.1 Paso 1 — Exportar del origen
 
@@ -85,7 +85,7 @@ Comprobar que los CSV tienen una línea más que el recuento mostrado (la cabece
 wc -l status_list.csv status_list_index.csv
 ```
 
-Referencia SBX: `issuer.status_list` 1, `issuer.status_list_index` 375.
+Ejemplo, SBX: `issuer.status_list` 1, `issuer.status_list_index` 375.
 
 ### 4.2 Copia de seguridad del destino
 
@@ -97,7 +97,7 @@ pg_dump "$TARGET_DATABASE_URL" --data-only --column-inserts \
   --file=status-list-target-backup.sql
 ```
 
-Con un esquema con guion, la tabla va entre comillas dobles: `--table='"dome-dev2_issuer".status_list'`.
+Con un esquema con guion, la tabla va entre comillas dobles (p. ej. `--table='"dome-dev2_issuer".status_list'`).
 
 ### 4.3 Paso 2 — Cargar el staging
 
@@ -175,7 +175,7 @@ TRUNCATE TABLE <schema>.status_list_index, <schema>.status_list RESTART IDENTITY
 COMMIT;
 ```
 
-Si el destino tenía datos (sección 7.1), restaurar `status-list-target-backup.sql` después del `TRUNCATE`.
+La copia del paso 4.2 sirve de evidencia de que el destino estaba vacío.
 
 ---
 
@@ -199,11 +199,11 @@ Si el destino tenía datos (sección 7.1), restaurar `status-list-target-backup.
 
 ### 7.1 El destino debe estar vacío
 
-La migración conserva los `id`. Si el tenant ya ha emitido alguna credencial en EUDIStack, ya tiene una lista con el `id` 1 que chocaría con la del origen, y `03_migrate.sql` aborta. Por eso, en un tenant nuevo, **la migración se hace antes de emitir nada en él** (incluidas credenciales técnicas, como la de máquina de un adaptador). Si las filas existentes son pruebas descartables, se vacían con `empty_target.sql -v confirm=yes` (carpeta `dome-migration/`), que borra también las emisiones del tenant: la credencial de administrador del tenant y la de máquina del adaptador, si estaban emitidas, se vuelven a emitir después de migrar. Si no lo son, hay que decidir antes cómo renumerar, y no está cubierto por estos scripts.
+La migración conserva los `id`. Si el tenant ya ha emitido alguna credencial en EUDIStack, ya tiene una lista con el `id` 1 que chocaría con la del origen, y `03_migrate.sql` aborta. Por eso, en un tenant nuevo, **la migración se hace antes de emitir nada en él** (incluidas credenciales técnicas, como la de administrador del tenant o la de máquina del adaptador, que se emiten después de migrar). Si `empty_target.sql` encuentra filas, la migración se detiene y se investiga de dónde salen. Estos scripts no vacían el destino ni renumeran.
 
 ### 7.2 La URL de la lista cambia de ruta
 
-En el Issuer legacy la lista se publicaba en `/w3c/v1/credentials/status/{id}`. En EUDIStack el Issuer cuelga de `/issuer`. Las credenciales migradas siguen llevando la URL antigua, así que la distribución de CloudFront del dominio del Issuer del entorno tiene que enrutar también `/w3c/v1/credentials/status/*` al Issuer. En SBX se añadió esa regla (`eudistack-platform-iac`, `env/stg/cloudfront_dome_sbx.tf`). Al migrar otro entorno, comprobar que su distribución la tiene.
+En el Issuer legacy la lista se publicaba en `/w3c/v1/credentials/status/{id}`. En EUDIStack el Issuer cuelga de `/issuer`. Las credenciales migradas siguen llevando la URL antigua, así que la distribución de CloudFront del dominio del Issuer del entorno tiene que enrutar también `/w3c/v1/credentials/status/*` al Issuer. Vale para cualquier entorno: antes del cambio de DNS, comprobar que la distribución del dominio del Issuer de ese entorno tiene la regla. Por ejemplo, en SBX está en `eudistack-platform-iac`, `env/stg/cloudfront_dome_sbx.tf`; los demás entornos necesitan la suya.
 
 ### 7.3 `signed_credential` se copia tal cual
 
