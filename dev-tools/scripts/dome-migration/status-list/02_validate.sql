@@ -1,13 +1,14 @@
 -- Paso 3 — Validaciones previas, sobre el staging y el destino. No escribe nada.
 --
---   psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v schema=dome_issuer -f 02_validate.sql
+--   psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v schema=<tenant>_issuer -f 02_validate.sql
 --
--- schema: esquema del Issuer del tenant destino (por defecto dome_issuer).
+-- schema: esquema del Issuer del tenant destino (obligatorio).
 -- Salvo la primera, todas las consultas deben devolver 0 o ninguna fila.
 
+-- schema es obligatorio: en un mismo entorno conviven varios tenants (p. ej. dome y dome-dev2).
 \if :{?schema}
 \else
-\set schema dome_issuer
+DO $$ BEGIN RAISE EXCEPTION 'Falta -v schema=<tenant>_issuer (por ejemplo, dome_issuer o dome-dev2_issuer)'; END $$;
 \endif
 
 \echo '== Tablas destino: deben existir las dos'

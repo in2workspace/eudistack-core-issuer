@@ -39,7 +39,6 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-DEFAULT_SCHEMA = "dome_issuer"
 OUTCOME_OK     = "OK"
 
 STATE_MATCH        = "MATCH"         # still holds the value the backfill wrote → reverted
@@ -231,8 +230,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--schema",
-        default=os.environ.get("TARGET_SCHEMA", DEFAULT_SCHEMA),
-        help=f"Tenant schema that holds the issuance table (default: TARGET_SCHEMA, else {DEFAULT_SCHEMA}).",
+        default=os.environ.get("TARGET_SCHEMA") or None,
+        help="Tenant schema that holds the issuance table. Required: --schema or TARGET_SCHEMA.",
     )
     parser.add_argument(
         "--dry-run",
@@ -249,6 +248,9 @@ def main() -> None:
     if args.dry_run and args.yes:
         log.error("--dry-run and --yes are mutually exclusive.")
         sys.exit(1)
+    if not args.schema:
+        log.error("Missing target schema: pass --schema <tenant>_issuer or set TARGET_SCHEMA.")
+        sys.exit(2)
     if not _SCHEMA_RE.match(args.schema):
         log.error("Invalid schema name: %r", args.schema)
         sys.exit(2)

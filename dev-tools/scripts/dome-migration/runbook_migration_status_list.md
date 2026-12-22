@@ -4,11 +4,11 @@
 
 | Campo | Valor |
 |---|---|
-| **Tenant** | Cualquier tenant de destino, con `-v schema=<tenant>_issuer`. Por defecto `dome_issuer` (PRD de DOME); por ejemplo, `dome-dev2_issuer` para DOME DEV2 |
+| **Tenant** | Cualquier tenant de destino, con `-v schema=<tenant>_issuer`. Obligatorio, sin valor por defecto: en un mismo entorno conviven varios tenants. Por ejemplo, `dome_issuer` para PRD de DOME o `dome-dev2_issuer` para DOME DEV2 |
 | **Sistema origen** | Issuer legacy del entorno de DOME que se migra (2.2.23) — IONOS Postgres · schema `issuer` · base `identity` |
 | **Sistema destino** | Esquema del Issuer del tenant en EUDIStack / AWS RDS |
 | **Volumen de referencia** | SBX: 1 lista y 375 índices (primera ejecución, 2026-06-23) |
-| **Revisión** | 1.2 · 2026-12-22 — genérico para cualquier entorno de DOME y tenant de destino; `empty_target.sql` solo cuenta: si el destino no está vacío, la migración se detiene · 1.1 · 2026-12-11 — comprobación y vaciado del destino con `empty_target.sql`; índices sin emisión tras migrar las emisiones; *keepalives* en la conexión · 1.0 · 2026-12-03 — procedimiento ejecutado a mano en SBX, pasado a scripts SQL |
+| **Revisión** | 1.3 · 2026-12-23 — `-v schema` obligatorio en los SQL; rollback con el esquema entre comillas y su orden respecto a `04_rollback.py`; rutas antiguas de las credenciales `PlainListEntity` (riesgo aceptado) · 1.2 · 2026-12-22 — genérico para cualquier entorno de DOME y tenant de destino; `empty_target.sql` solo cuenta: si el destino no está vacío, la migración se detiene · 1.1 · 2026-12-11 — comprobación y vaciado del destino con `empty_target.sql`; índices sin emisión tras migrar las emisiones; *keepalives* en la conexión · 1.0 · 2026-12-03 — procedimiento ejecutado a mano en SBX, pasado a scripts SQL |
 
 ---
 
@@ -71,7 +71,7 @@ Los CSV y las copias de seguridad contienen datos de credenciales: están en `.g
 
 ## 4. Paso a paso
 
-Todos los comandos se ejecutan desde la carpeta donde están (o van a estar) los CSV. `schema` es el esquema del Issuer del tenant destino; si se omite, `dome_issuer`. Con guion hay que pasarlo igual, sin comillas: los scripts lo citan (p. ej. `-v schema=dome-dev2_issuer`).
+Todos los comandos se ejecutan desde la carpeta donde están (o van a estar) los CSV. `schema` es el esquema del Issuer del tenant destino y es obligatorio: los SQL se detienen si falta. Con guion hay que pasarlo igual, sin comillas: los scripts lo citan (p. ej. `-v schema=dome-dev2_issuer`).
 
 ### 4.1 Paso 1 — Exportar del origen
 
@@ -167,11 +167,13 @@ Borrar después los CSV y la copia de seguridad de la máquina local.
 
 ## 5. Rollback
 
-El destino estaba vacío antes de la migración, así que deshacerla es vaciarlo y reiniciar las secuencias. **Solo** si el tenant no ha emitido ni revocado nada después; si lo ha hecho, esas filas también se borrarían:
+El destino estaba vacío antes de la migración, así que deshacerla es vaciarlo y reiniciar las secuencias. **Solo** si el tenant no ha emitido ni revocado nada después; si lo ha hecho, esas filas también se borrarían.
+
+Va después de deshacer las emisiones (`04_rollback.py`, runbook US05 §10, que da el orden completo): `04_rollback.py` no toca las listas, y sus índices quedan huérfanos hasta este paso. El esquema va entre comillas dobles (con guion no funciona sin ellas):
 
 ```sql
 BEGIN;
-TRUNCATE TABLE <schema>.status_list_index, <schema>.status_list RESTART IDENTITY;
+TRUNCATE TABLE "<schema>".status_list_index, "<schema>".status_list RESTART IDENTITY;
 COMMIT;
 ```
 
@@ -212,6 +214,8 @@ La lista firmada que se sirve es la del origen hasta que cambia algún estado: e
 ### 7.4 Credenciales con estado `PlainListEntity`
 
 Las credenciales legacy cuyo `credentialStatus` es de tipo `PlainListEntity` no necesitan nada de esta migración: el Verifier de EUDIStack no consulta su lista y las acepta siempre como no revocadas (`PlainListEntityVerifier`, solución temporal mientras dure la retirada del sistema legacy). Consecuencia: **la revocación de esas credenciales no se comprueba**. Una credencial de este tipo revocada en origen seguirá aceptándose.
+
+Además, algunas tienen la lista en la ruta antigua `https://issuer.<dominio>/backoffice/v1/credentials/status/<n>` (en DEV2, 53 vigentes de 485). Después del cambio de DNS nadie sirve esa ruta (no hay regla de CloudFront para `/backoffice/*` y el Issuer de EUDIStack no la tiene): un verificador ajeno a EUDIStack que compruebe su estado recibe un 404. Tampoco se pueden revocar desde EUDIStack: el Issuer responde `not_revocable`. **Riesgo aceptado**.
 
 ### 7.5 Restricciones más estrictas en el destino
 

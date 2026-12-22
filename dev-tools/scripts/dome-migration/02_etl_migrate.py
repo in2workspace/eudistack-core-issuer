@@ -396,7 +396,7 @@ def run(dry_run: bool) -> int:
         print("  (No rows were written — dry-run mode)")
     print("─────────────────────────────────────────────────────")
 
-    return 1 if total_mismatch > 0 else 0
+    return 1 if total_mismatch or total_errors else 0
 
 
 def main() -> None:

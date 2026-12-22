@@ -1,6 +1,6 @@
 -- Paso 4 — Migrar del staging a las tablas del Issuer, en una sola transacción.
 --
---   psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v schema=dome_issuer -f 03_migrate.sql
+--   psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v schema=<tenant>_issuer -f 03_migrate.sql
 --
 -- Mapeo:
 --   issuer.status_list       -> <schema>.status_list        (format = 'bitstring_vc')
@@ -9,9 +9,10 @@
 -- Conserva los id (forman parte de la URL de la lista) y después ajusta las secuencias.
 -- Si el destino no está vacío, falla sin escribir nada.
 
+-- schema es obligatorio: en un mismo entorno conviven varios tenants (p. ej. dome y dome-dev2).
 \if :{?schema}
 \else
-\set schema dome_issuer
+DO $$ BEGIN RAISE EXCEPTION 'Falta -v schema=<tenant>_issuer (por ejemplo, dome_issuer o dome-dev2_issuer)'; END $$;
 \endif
 
 BEGIN;

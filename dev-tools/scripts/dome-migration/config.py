@@ -39,7 +39,9 @@ REPORT_OUTPUT_DIR = os.environ.get("REPORT_OUTPUT_DIR", "./reports/")
 # contain hyphens (e.g. dome-dev2_issuer), so every table name below is quoted.
 # The pattern admits no quote, so quoting cannot be escaped.
 SCHEMA_RE     = re.compile(r"^[a-z][a-z0-9_-]{0,62}$")
-TARGET_SCHEMA = os.environ.get("TARGET_SCHEMA", "dome_issuer").strip()
+# Required, with no default: several tenants share the database (e.g. dome and dome-dev2
+# on STG), and a default would load the data into the wrong one.
+TARGET_SCHEMA = _require("TARGET_SCHEMA")
 if not SCHEMA_RE.match(TARGET_SCHEMA):
     raise EnvironmentError(f"Invalid TARGET_SCHEMA: {TARGET_SCHEMA!r}")
 

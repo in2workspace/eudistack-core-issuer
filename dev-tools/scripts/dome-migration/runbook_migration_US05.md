@@ -1,14 +1,14 @@
 # RUNBOOK — Migración ETL Credenciales DOME
 
-## `issuer.credential_procedure` → `dome_issuer.issuance`
+## `issuer.credential_procedure` → `<tenant>_issuer.issuance`, e identificador de perfil (paso 5)
 
 | Campo | Valor |
 |---|---|
-| **Tenant** | Cualquier tenant de destino, con `TARGET_SCHEMA` = `<tenant>_issuer` (sección 4.2). Por defecto `dome_issuer` (PRD de DOME); por ejemplo, `dome-dev2_issuer` para DOME DEV2 |
+| **Tenant** | Cualquier tenant de destino, con `TARGET_SCHEMA` = `<tenant>_issuer` (sección 4.2). Obligatorio, sin valor por defecto: en un mismo entorno conviven varios tenants. Por ejemplo, `dome_issuer` para PRD de DOME o `dome-dev2_issuer` para DOME DEV2 |
 | **Sistema origen** | `issuer.credential_procedure` del entorno de DOME que se migra (Issuer 2.2.23) — IONOS Postgres · schema `issuer` · base `identity` |
 | **Sistema destino** | `<tenant>_issuer.issuance` — EUDIStack / AWS RDS |
 | **Volumen de referencia** | 1 224 registros (primer CSV de PRD de DOME; cada entorno tiene el suyo) |
-| **Revisión** | 1.8 · 2026-12-22 — genérico para cualquier entorno de DOME y tenant de destino; `empty_target.sql` solo cuenta (si el destino no está vacío, la migración se detiene); las `VerifiableCertification` en el paso 5; no volver a habilitar los perfiles legacy · 1.7 · 2026-12-17 — añadido paso 5 (`06_set_credential_type.py`): identificador de perfil de cada emisión migrada, con su rollback · 1.6 · 2026-12-11 — comprobación y vaciado del destino con `empty_target.sql` (prerrequisitos); `\cd` antes del `\copy` · 1.5 · 2026-12-10 — exportación (4.1) con `\copy` en una sola línea y sesión de solo lectura · 1.4 · 2026-12-03 — tenant destino configurable (`TARGET_SCHEMA`, admite guion); el ETL rellena `last_changed_at` y `subject_search` y fuerza el reindexado de identificadores de búsqueda (issuer V20–V22) · 1.3 · 2026-10-16 — añadido rollback del paso 4 (`05_backfill_created_at_rollback.py`) · 1.2 · 2026-10-15 — una fecha posterior a `updated_at` deja de ser aviso y omite la fila (`SKIPPED_AFTER_UPDATED_AT`) · 1.1 · 2026-10-14 — añadido paso 4 (backfill de `created_at`) |
+| **Revisión** | 1.9 · 2026-12-23 — correcciones de la revisión: `TARGET_SCHEMA` obligatorio en todos los scripts (también en el 05, su rollback y los SQL de listas); el 02 termina con código 1 si algún bloque se aborta; el paso 5 comprueba los seis perfiles legacy y `--allow-enabled` documentado; las `VerifiableCertification` salen como `SKIPPED_UNKNOWN_STORED_TYPE`; `TARGET_DATABASE_URL` definida; orden de la vuelta atrás completa (con las listas de estado); borrar `issuance_staging` y `migration_audit` al terminar · 1.8 · 2026-12-22 — genérico para cualquier entorno de DOME y tenant de destino; `empty_target.sql` solo cuenta (si el destino no está vacío, la migración se detiene); las `VerifiableCertification` en el paso 5; no volver a habilitar los perfiles legacy · 1.7 · 2026-12-17 — añadido paso 5 (`06_set_credential_type.py`): identificador de perfil de cada emisión migrada, con su rollback · 1.6 · 2026-12-11 — comprobación y vaciado del destino con `empty_target.sql` (prerrequisitos); `\cd` antes del `\copy` · 1.5 · 2026-12-10 — exportación (4.1) con `\copy` en una sola línea y sesión de solo lectura · 1.4 · 2026-12-03 — tenant destino configurable (`TARGET_SCHEMA`, admite guion); el ETL rellena `last_changed_at` y `subject_search` y fuerza el reindexado de identificadores de búsqueda (issuer V20–V22) · 1.3 · 2026-10-16 — añadido rollback del paso 4 (`05_backfill_created_at_rollback.py`) · 1.2 · 2026-10-15 — una fecha posterior a `updated_at` deja de ser aviso y omite la fila (`SKIPPED_AFTER_UPDATED_AT`) · 1.1 · 2026-10-14 — añadido paso 4 (backfill de `created_at`) |
 
 ---
 
@@ -19,11 +19,12 @@ La base de datos legacy `identity` (IONOS) de cada entorno de DOME (SBX, DEV2, P
 Los scripts operan sobre un CSV extraído de la fuente (lectura única, sin acceso directo a la BD origen). El destino recibe los datos en dos fases — staging → issuance — con reconciliación auditable al final.
 
 ```
-IONOS (origen)                CSV          Destino (AWS)
+IONOS (origen)                CSV          Destino (AWS): <tenant>_issuer
 issuer.credential_procedure  ──────►  [01] staging
                                        [02] issuance
                                        [03] reconciliación
                                        [05] backfill created_at
+                                       [06] identificador de perfil (credential_type)
 ```
 
 **Principios de diseño:**
@@ -62,6 +63,7 @@ Las listas de estado (`issuer.status_list` y `issuer.status_list_index`) se migr
 - [ ] Cliente `psql` disponible (para extraer el CSV de IONOS)
 - [ ] Acceso de red desde esta máquina a la BD destino (AWS RDS o Docker local)
 - [ ] Schema del tenant destino (`TARGET_SCHEMA`) ya existente en la BD destino, con Flyway del issuer aplicado hasta la versión actual (incluidas V20–V22)
+- [ ] `TARGET_DATABASE_URL` definida para los SQL que se lanzan con `psql`: la cadena de conexión a la BD destino, sin contraseña (la contraseña, en `PGPASSWORD` o en `~/.pgpass`). Por ejemplo, `export TARGET_DATABASE_URL="host=<host-destino> port=5432 dbname=<base> user=<usuario> sslmode=require"` (en PowerShell, `$env:TARGET_DATABASE_URL = "..."`)
 - [ ] El tenant destino no ha emitido nada: `psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v schema=<TARGET_SCHEMA> -f empty_target.sql` da todo 0. **Si algún recuento no es 0, la migración se detiene** y se investiga de dónde salen esas filas antes de seguir: con emisiones previas la reconciliación no cuadra y las listas de estado chocan. Estos scripts no vacían el destino
 - [ ] CSV extraído de IONOS y disponible localmente (ver paso 4.1)
 - [ ] Archivo `.env` configurado con las credenciales correctas (ver paso 4.2)
@@ -135,7 +137,7 @@ DB_USER=<usuario>
 DB_PASSWORD=<contraseña>
 DB_SSLMODE=disable          # Docker local: disable | AWS RDS (STG/PRD): require
 
-# Esquema del Issuer del tenant destino: <tenant>_issuer. Por defecto dome_issuer.
+# Esquema del Issuer del tenant destino: <tenant>_issuer. Obligatorio: sin él, los scripts no arrancan.
 # Con guion se escribe tal cual, sin comillas: los scripts lo citan (p. ej. dome-dev2_issuer).
 TARGET_SCHEMA=<tenant>_issuer
 
@@ -299,7 +301,7 @@ Ejemplo, SBX (2026-10-14): 107 filas con aviso de 1.156 — 89 LabelCredential y
 
 - **Idempotente:** solo lee filas con `created_at IS NULL` y el `UPDATE` vuelve a comprobarlo, así que nunca sobrescribe un valor existente.
 - **Sin PII en logs ni en el informe:** solo se registran `issuance_id`, resultado, fuente y fecha asignada.
-- `--schema <schema>` permite ejecutarlo sobre otro schema de tenant (por defecto `TARGET_SCHEMA`, y si no está definido `dome_issuer`).
+- `--schema <schema>`: esquema del tenant. Si no se pasa, el de `TARGET_SCHEMA`; sin ninguno de los dos, el script no arranca.
 - No toca `last_changed_at`: una fila que llegó sin `created_at` ni `updated_at` conserva como `last_changed_at` el momento de la migración.
 - **Ejecutarlo con el issuer sin tráfico** (por ejemplo, dentro de la ventana de cutover): el script no incrementa `version`, así que una escritura concurrente del issuer sobre la misma fila podría volver a dejar `created_at` a `NULL`.
 - **Guardar el CSV de la ejecución real** (el que no lleva `_dry-run`) fuera de la máquina si hace falta: es la única entrada del rollback de este paso (sección 10). `reports/` está en `.gitignore`, así que solo existe en el equipo que ejecutó el backfill.
@@ -325,7 +327,7 @@ Lo que no reconoce no lo toca: queda en el informe con el motivo (`SKIPPED_*`). 
 
 - [ ] Portal de administración 3.15.2 o posterior y wallet 3.23.1 o posterior, que muestran las credenciales legacy con el perfil vigente (EUD-392).
 - [ ] Issuer 3.19.0 o posterior, cuyo filtro por tipo no distingue la versión (parámetro `all_versions`). Con una versión anterior, las migradas siguen sin aparecer.
-- [ ] Perfiles legacy deshabilitados en el tenant. Si están habilitados, el portal muestra las migradas con ellos, y les faltan campos (por ejemplo, el número de serie). El script se detiene si encuentra alguno:
+- [ ] Los seis perfiles legacy deshabilitados en el tenant. Si están habilitados, el portal muestra las migradas con ellos, y les faltan campos (por ejemplo, el número de serie). El script comprueba los seis, aunque las filas no usen alguno (uno habilitado sigue publicado), y se detiene si encuentra alguno:
   ```sql
   UPDATE "<TARGET_SCHEMA>".tenant_credential_profile
      SET enabled = FALSE, version = version + 1, updated_at = now()
@@ -340,9 +342,11 @@ python 06_set_credential_type.py --dry-run   # revisar el resumen y el CSV
 python 06_set_credential_type.py
 ```
 
+`--allow-enabled` lo ejecuta aunque haya perfiles legacy habilitados (el resumen los lista como aviso). Solo para un ensayo o un caso decidido: en una migración real, deshabilitarlos antes.
+
 Guardar el CSV de la ejecución real fuera de la máquina si hace falta: es la entrada del rollback (`reports/` está en `.gitignore`). Código de salida `0` = todas las filas con perfil; `1` = hay filas sin cambiar, para revisar; `2` = detenido sin escribir nada (perfiles habilitados, o no existe el esquema).
 
-**`VerifiableCertification`:** no tienen perfil, así que el script se las salta (`SKIPPED_NO_PROFILE`) y se quedan con el tipo antiguo (`VERIFIABLE_CERTIFICATION`). No se borran. Como siempre hay alguna en DOME, el script termina con código `1`: si todas las filas del informe sin cambiar son `VerifiableCertification`, no es un error.
+**`VerifiableCertification`:** no tienen perfil. Su tipo guardado (`VERIFIABLE_CERTIFICATION`) no es ninguno de los nombres legacy que el script reconoce, así que se las salta con el motivo `SKIPPED_UNKNOWN_STORED_TYPE` y se quedan con el tipo antiguo. No se borran. Como siempre hay alguna en DOME, el script termina con código `1`: si todas las filas del informe sin cambiar son `VerifiableCertification`, no es un error.
 
 **No volver a habilitar los perfiles legacy** después del paso 5: el portal mostraría las migradas con ellos, sin algunos campos en el detalle.
 
@@ -573,6 +577,19 @@ Estos campos siguen disponibles en `<TARGET_SCHEMA>.issuance_staging`, que persi
 
 ---
 
+### Orden de la vuelta atrás completa
+
+Cada script deshace solo su paso. `04_rollback.py` borra las emisiones migradas, pero no toca las listas de estado: los índices de `status_list_index` de esas emisiones quedan huérfanos (apuntan a un `issuance_id` que ya no existe) hasta que se deshacen las listas. Para volver al estado anterior a la migración, en este orden:
+
+1. Paso 5: `06_set_credential_type.py --rollback <CSV de la ejecución real>` (más abajo).
+2. Paso 4: `05_backfill_created_at_rollback.py`, si se ejecutó el 05 (más abajo).
+3. Emisiones: `04_rollback.py`.
+4. Listas de estado: [`runbook_migration_status_list.md`](runbook_migration_status_list.md) §5.
+
+Si se migró también el wallet y los reintentos, la guía de la migración de platform-dev (`guia-migrar-datos-dome.md` §5.1) da el orden de todo.
+
+---
+
 ### Rollback con `04_rollback.py` (recomendado)
 
 Lee los IDs exactos de `migration_audit` y elimina únicamente las filas que insertó este ETL, dentro de una única transacción.
@@ -663,7 +680,7 @@ python 05_backfill_created_at_rollback.py --report reports/backfill_created_at_d
 | `--report <csv>` | Obligatorio. Informe de la ejecución real del paso 4. Se rechaza un informe `_dry-run` (lista lo que se habría escrito, no lo que se escribió) y uno generado para otro schema |
 | `--dry-run` | Verificar el plan antes de ejecutar |
 | `--yes` | Sin confirmación interactiva |
-| `--schema <schema>` | Schema del tenant (por defecto `dome_issuer`); debe coincidir con el del informe |
+| `--schema <schema>` | Schema del tenant; si no se pasa, el de `TARGET_SCHEMA` (uno de los dos es obligatorio). Debe coincidir con el del informe |
 
 Solo revierte las filas con `outcome = OK` del informe **cuyo `created_at` sigue siendo exactamente el valor escrito por el backfill**. El plan clasifica el resto sin tocarlo:
 
@@ -717,7 +734,20 @@ python 06_set_credential_type.py --rollback reports/set_credential_type_dome_iss
                                                       (código 1 con solo VerifiableCertification sin cambiar: correcto)
 [ ] 16. No volver a habilitar los perfiles legacy
 [PRD] Guardar aggregate hash del informe como evidencia post-cutover
-[PRD] Eliminar CSV local tras confirmar migración exitosa
+[ ] 17. Aceptada la migración (sección 12): borrar issuance_staging, migration_audit y los CSV
 ```
 
 En caso de error en cualquier paso: ver sección 9 (errores frecuentes) o ejecutar `python 04_rollback.py --dry-run` para evaluar el estado antes de decidir si revertir. Si el problema está en el paso 4, el rollback es `05_backfill_created_at_rollback.py --dry-run` (sección 10).
+
+---
+
+## 12. Al terminar
+
+Cuando la migración esté aceptada y ya no se vaya a deshacer, borrar los datos de trabajo: contienen datos personales y material criptográfico.
+
+```sql
+DROP TABLE "<TARGET_SCHEMA>".issuance_staging;   -- copia del CSV de origen
+DROP TABLE "<TARGET_SCHEMA>".migration_audit;    -- sin ella ya no hay 04_rollback.py
+```
+
+Y de la máquina: el CSV de origen y los informes de `reports/`, salvo los CSV de las ejecuciones reales de los pasos 4 y 5 si todavía puede hacer falta deshacerlos (guardarlos en un sitio protegido, no en el equipo).

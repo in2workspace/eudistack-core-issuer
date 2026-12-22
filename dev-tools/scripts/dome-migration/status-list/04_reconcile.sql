@@ -1,12 +1,13 @@
 -- Paso 5 — Comprobar el resultado contra el staging. No escribe nada.
 --
---   psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v schema=dome_issuer -f 04_reconcile.sql
+--   psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v schema=<tenant>_issuer -f 04_reconcile.sql
 --
 -- Las diferencias deben ser 0 y las consultas de duplicados no deben devolver filas.
 
+-- schema es obligatorio: en un mismo entorno conviven varios tenants (p. ej. dome y dome-dev2).
 \if :{?schema}
 \else
-\set schema dome_issuer
+DO $$ BEGIN RAISE EXCEPTION 'Falta -v schema=<tenant>_issuer (por ejemplo, dome_issuer o dome-dev2_issuer)'; END $$;
 \endif
 
 \echo '== Recuentos: staging = destino'

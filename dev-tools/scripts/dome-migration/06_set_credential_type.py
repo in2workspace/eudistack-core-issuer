@@ -21,7 +21,7 @@ A row is left as it is, and reported, when:
 
 Before running it on a tenant:
   - the Issuer must filter by type and format, ignoring the version (3.19.0);
-  - the legacy profiles must be disabled in tenant_credential_profile. The portal shows a
+  - the six legacy profiles (LEGACY_PROFILE_IDS) must be disabled in tenant_credential_profile. The portal shows a
     row with the profile of its id when it is published, and the legacy ones lack fields
     (e.g. the serial number). A real run stops if any is enabled (--allow-enabled skips it).
 
@@ -62,6 +62,17 @@ LEGACY_STORED_TYPES: dict[str, str] = {
     "LEAR_CREDENTIAL_MACHINE":  MACHINE,
     "LABEL_CREDENTIAL":         LABEL,
 }
+
+# The six legacy profiles. All of them must be disabled in the tenant before a real run,
+# whether the migrated rows use them or not: an enabled one is still published.
+LEGACY_PROFILE_IDS: tuple[str, ...] = (
+    "learcredential.employee.w3c.1",
+    "learcredential.employee.w3c.2",
+    "learcredential.employee.w3c.3",
+    "learcredential.machine.w3c.1",
+    "learcredential.machine.w3c.2",
+    "gx.labelcredential.w3c.1",
+)
 
 # (type, end of one of its @context) -> configuration id. The label has a single legacy
 # profile, whatever its @context.
@@ -229,7 +240,7 @@ def run(dry_run: bool, allow_enabled: bool) -> int:
             ]
             cur.execute(f"SELECT COUNT(*) FROM {config.TARGET_TABLE}")
             total = cur.fetchone()[0]
-            enabled = enabled_profiles(cur, {r["new_type"] for r in rows if r["new_type"]})
+            enabled = enabled_profiles(cur, set(LEGACY_PROFILE_IDS))
 
         changes = [(r["issuance_id"], r["old_type"], r["new_type"]) for r in rows if r["outcome"] == OUTCOME_OK]
         blocked = bool(enabled) and not allow_enabled
