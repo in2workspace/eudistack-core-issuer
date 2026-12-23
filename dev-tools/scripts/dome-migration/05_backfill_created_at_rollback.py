@@ -21,7 +21,7 @@ Usage:
     python 05_backfill_created_at_rollback.py --report reports/<real-run>.csv --dry-run
     python 05_backfill_created_at_rollback.py --report reports/<real-run>.csv
     python 05_backfill_created_at_rollback.py --report reports/<real-run>.csv --yes
-    python 05_backfill_created_at_rollback.py --report reports/<real-run>.csv --schema other_tenant_schema
+    python 05_backfill_created_at_rollback.py --report reports/<real-run>.csv --schema <tenant>_issuer
 """
 
 import argparse
@@ -39,7 +39,6 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-DEFAULT_SCHEMA = "dome_issuer"
 OUTCOME_OK     = "OK"
 
 STATE_MATCH        = "MATCH"         # still holds the value the backfill wrote → reverted
@@ -47,9 +46,9 @@ STATE_CHANGED      = "CHANGED"       # holds another value → left untouched
 STATE_ALREADY_NULL = "ALREADY_NULL"  # already NULL → nothing to do
 STATE_NOT_FOUND    = "NOT_FOUND"     # issuance_id no longer exists
 
-_SCHEMA_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
+_SCHEMA_RE = re.compile(r"^[a-z][a-z0-9_-]{0,62}$")  # tenant slugs may carry hyphens
 # Report name written by 05: backfill_created_at_<schema>_<YYYYMMDD>_<HHMMSS>[_dry-run].csv
-_REPORT_RE = re.compile(r"^backfill_created_at_(?P<schema>[a-z_][a-z0-9_]*)_\d{8}_\d{6}(?P<dry>_dry-run)?\.csv$")
+_REPORT_RE = re.compile(r"^backfill_created_at_(?P<schema>[a-z][a-z0-9_-]*)_\d{8}_\d{6}(?P<dry>_dry-run)?\.csv$")
 
 # ── Report ────────────────────────────────────────────────────────────────────
 
@@ -218,6 +217,9 @@ def main() -> None:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
 
+    from dotenv import load_dotenv
+
+    load_dotenv()
     parser = argparse.ArgumentParser(
         description="Revert the created_at backfill (05) using the report of its real run."
     )
@@ -228,8 +230,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--schema",
-        default=DEFAULT_SCHEMA,
-        help=f"Tenant schema that holds the issuance table (default: {DEFAULT_SCHEMA}).",
+        default=os.environ.get("TARGET_SCHEMA") or None,
+        help="Tenant schema that holds the issuance table. Required: --schema or TARGET_SCHEMA.",
     )
     parser.add_argument(
         "--dry-run",
@@ -246,6 +248,9 @@ def main() -> None:
     if args.dry_run and args.yes:
         log.error("--dry-run and --yes are mutually exclusive.")
         sys.exit(1)
+    if not args.schema:
+        log.error("Missing target schema: pass --schema <tenant>_issuer or set TARGET_SCHEMA.")
+        sys.exit(2)
     if not _SCHEMA_RE.match(args.schema):
         log.error("Invalid schema name: %r", args.schema)
         sys.exit(2)

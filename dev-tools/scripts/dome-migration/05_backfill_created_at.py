@@ -33,7 +33,7 @@ report and the summary for review:
   - SHARED_TIMESTAMP   same exact date on >= SHARED_TIMESTAMP_MIN rows
 Warnings never change what is written nor the exit code.
 
-Works the same on SBX (data already migrated) and PRD (run after 02 + 03):
+Works the same on any DOME environment and tenant (run after 02 + 03):
 only the .env changes. Idempotent: only rows with created_at IS NULL are read,
 and the UPDATE re-checks that condition, so re-runs never overwrite a value.
 To undo a real run, use 05_backfill_created_at_rollback.py with its report.
@@ -44,7 +44,7 @@ and is never written to the log or the report.
 Usage:
     python 05_backfill_created_at.py --dry-run
     python 05_backfill_created_at.py
-    python 05_backfill_created_at.py --schema other_tenant_schema --dry-run
+    python 05_backfill_created_at.py --schema <tenant>_issuer --dry-run
 """
 
 import argparse
@@ -63,7 +63,6 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-DEFAULT_SCHEMA = "dome_issuer"
 
 # (label, path inside the credential JSON), in priority order.
 DATE_SOURCES = [
@@ -86,7 +85,7 @@ WARN_SHARED        = "SHARED_TIMESTAMP"
 # date copied from the request rather than the moment of issuance.
 SHARED_TIMESTAMP_MIN = 3
 
-_SCHEMA_RE   = re.compile(r"^[a-z_][a-z0-9_]*$")
+_SCHEMA_RE   = re.compile(r"^[a-z][a-z0-9_-]{0,62}$")  # tenant slugs may carry hyphens
 # Java Instant can emit up to 9 fractional digits; Python accepts at most 6.
 _FRACTION_RE = re.compile(r"(\.\d{6})\d+")
 
@@ -337,6 +336,9 @@ def main() -> None:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
 
+    from dotenv import load_dotenv
+
+    load_dotenv()
     parser = argparse.ArgumentParser(
         description="Backfill issuance.created_at from the credential JSON (post-migration step)."
     )
@@ -347,11 +349,14 @@ def main() -> None:
     )
     parser.add_argument(
         "--schema",
-        default=DEFAULT_SCHEMA,
-        help=f"Tenant schema that holds the issuance table (default: {DEFAULT_SCHEMA}).",
+        default=os.environ.get("TARGET_SCHEMA") or None,
+        help="Tenant schema that holds the issuance table. Required: --schema or TARGET_SCHEMA.",
     )
     args = parser.parse_args()
 
+    if not args.schema:
+        log.error("Missing target schema: pass --schema <tenant>_issuer or set TARGET_SCHEMA.")
+        sys.exit(2)
     if not _SCHEMA_RE.match(args.schema):
         log.error("Invalid schema name: %r", args.schema)
         sys.exit(2)
