@@ -23,6 +23,10 @@ Selection, for each source row:
     domain) keep only the latest DRAFT.
   - Left out if the same person already got a VALID credential of that type and
     organization after the DRAFT.
+  - Flagged, not left out: a selected row whose mandatee e-mail is also the mandatee e-mail of a
+    VALID issuance of the source (any type, organization or date). Column 'review' of the
+    selection names those issuances: check whether the credential really needs reissuing
+    before reissuing it (remove the row from the selection if not).
 
 NOTE — structure of the credentials. All the credentials issued in PRD of DOME during the last
 month should have the same structure (the current one of the legacy Issuer 2.2.23: employee
@@ -201,6 +205,17 @@ def convert(config_id: str, mandate: dict) -> tuple[dict, str | None]:
     return payload, None
 
 
+def mandatee_email(mandate: dict) -> str | None:
+    """The mandatee e-mail of any LEAR credential, in lower case: employee (email, or emailAddress
+    with the DOME v1 names) or machine (contact.email)."""
+    raw = mandate.get("mandatee") or {}
+    if not isinstance(raw, dict):
+        return None
+    contact = raw.get("contact") if isinstance(raw.get("contact"), dict) else {}
+    email = text(raw.get("email") or raw.get("emailAddress") or contact.get("email"))
+    return email.lower() if email else None
+
+
 def person_key(config_id: str, payload: dict) -> tuple[str, str, str]:
     mandatee = payload["mandatee"]
     who = mandatee.get("email") if config_id == EMPLOYEE else mandatee.get("domain")
@@ -225,6 +240,7 @@ def run(csv_path: str, freeze: datetime, days: int, out_dir: str) -> int:
     selected: dict[tuple, dict] = {}
     excluded: list[dict] = []
     issued: dict[tuple, datetime] = {}
+    valid_by_email: dict[str, list[str]] = defaultdict(list)
     structures: dict[str, Counter] = defaultdict(Counter)
     variants: dict[str, Counter] = defaultdict(Counter)
     after_freeze = 0
@@ -238,6 +254,17 @@ def run(csv_path: str, freeze: datetime, days: int, out_dir: str) -> int:
         legacy_type = row["credential_type"]
         ts = parse_ts(row["updated_at"]) or parse_ts(row["created_at"])
         config_id = CONFIG_BY_LEGACY_TYPE.get(legacy_type)
+
+        # VALID issuances by mandatee e-mail, whatever their type: a selected row whose mandatee
+        # already has one is flagged for review.
+        if status == "VALID":
+            try:
+                vc, _ = vc_of(row["credential_decoded"])
+                email = mandatee_email(mandate_of(vc))
+                if email:
+                    valid_by_email[email].append(row["procedure_id"])
+            except (ValueError, KeyError, TypeError):
+                pass
 
         # Credentials the person already got, to leave out a DRAFT they no longer need.
         if status in ISSUED_STATES and config_id and ts:
@@ -305,12 +332,21 @@ def run(csv_path: str, freeze: datetime, days: int, out_dir: str) -> int:
             final.append(candidate)
     final.sort(key=lambda c: (c["credential_configuration_id"], c["_ts"]))
 
+    to_review = 0
+    for candidate in final:
+        email = mandatee_email(json.loads(candidate["payload"]))
+        others = [pid for pid in valid_by_email.get(email or "", []) if pid != candidate["procedure_id"]]
+        if others:
+            to_review += 1
+            candidate["review"] = ("mandatee e-mail also in VALID issuance(s) " + " ".join(others)
+                                   + ": check whether this credential really needs reissuing before reissuing it")
+
     os.makedirs(out_dir, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     sel_path = os.path.join(out_dir, f"reissue_selection_{stamp}.csv")
     exc_path = os.path.join(out_dir, f"reissue_excluded_{stamp}.csv")
     sel_cols = ["procedure_id", "legacy_type", "credential_configuration_id", "organization",
-                "delivery_email", "updated_at", "structure", "payload"]
+                "delivery_email", "updated_at", "structure", "review", "payload"]
     with open(sel_path, "w", encoding="utf-8", newline="") as fh:
         writer = csv.DictWriter(fh, fieldnames=sel_cols, extrasaction="ignore")
         writer.writeheader()
@@ -329,6 +365,10 @@ def run(csv_path: str, freeze: datetime, days: int, out_dir: str) -> int:
     print(f"  Left out               : {len(excluded)}")
     for reason, n in sorted(Counter(e["reason"] for e in excluded).items()):
         print(f"    {reason:<32}: {n}")
+    if to_review:
+        print(f"  WARNING: {to_review} selected rows have a mandatee e-mail that is also in a VALID issuance:"
+              " check whether each credential really needs reissuing before reissuing it"
+              " (column 'review' of the selection; remove the row if not).")
     if after_freeze:
         print(f"  WARNING: {after_freeze} DRAFT rows changed after the freeze time: is the source frozen, and is the freeze time right?")
     print("  Structures (formats by type; one per type expected, see the NOTE in this script):")
